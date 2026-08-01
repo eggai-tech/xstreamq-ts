@@ -147,3 +147,41 @@ plumbing stops at the class surface.
 node boundaries — 20 entries with a cap of 5 legitimately stays at 20. Both
 behaviours are now asserted, since it is the kind of thing a user reports as a
 bug.
+
+### 2026-08-01 — M4: the consumer
+
+The riskiest milestone, and it earned the label. 173 tests green on both ioredis
+majors.
+
+- **`consumer.ts`** — one `XREADGROUP … >` loop per (stream, group), on its own
+  connection. NACK-on-error, strict decode as the poison signal, schema failure
+  treated identically, `ensureGroup` with `BUSYGROUP` swallowed, and the
+  `NOGROUP`-recreates-at-`"0"` rule.
+- **`client.ts`** — `subscribe`, option validation, per-subscription activation
+  (each consumer gets its own `duplicate()`d connection), and a `stop` that
+  drains every consumer concurrently.
+- **`timers.ts`** — an abortable `sleep`, and `finishesWithin`, which is
+  explicit about *not* cancelling what it gave up on.
+
+**The bug worth remembering (DECISIONS #22).** The overrun test failed on the
+first run: `handlerDone` was `true` when it had to be `false`. The loop `await`s
+each dispatch and `stop()` awaits the loop, so abandoning an overrunning handler
+released nothing — shutdown waited for it anyway, and `drainTimeoutMs` did
+nothing but log. Fixed with a per-run `abandoned` promise each dispatch races
+against. Shutdown time in that test went from 1512ms to under 250ms. A design
+this subtle would not have survived to M9 undetected, but it would have been much
+more expensive to find there.
+
+**`group` is now required on `subscribe` (DECISIONS #21)**, rather than defaulted
+from the handler's name: a minifier renames functions, and a renamed group starts
+at the tail, so the first minified deploy would silently skip the backlog.
+
+**Error-handling symmetry has its own tests.** The invariant names two bug
+classes, so both are driven with a fake client: a transient read error, a
+`NOGROUP` whose *recovery* also fails (the error-inside-a-catch case that kills a
+loop for good), and an ack that fails. All three must leave the loop delivering.
+
+**A test-harness trap worth knowing.** The first fake client returned from
+`xreadgroup` instantly, so the loop spun as fast as it could and `vi.fn()`
+retained every call — the run died with a V8 heap OOM after 35s. Any fake for a
+blocking read has to actually idle.

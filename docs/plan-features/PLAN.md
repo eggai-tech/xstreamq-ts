@@ -6,13 +6,13 @@ Next steps and open questions **only**. Settled calls go to
 
 ## Where we are
 
-M3 is done — connection factory, `DonkeyQ` skeleton, `publish`, `streamLength`
-and `peek`, running against a real Redis. 130 tests green, on both ioredis 5 and
-6. No consumers yet.
+M4 is done — the consume loop, `subscribe`, NACK-on-error, `NOGROUP` recovery and
+graceful shutdown with the `AbortSignal` drain. 173 tests green, on both ioredis
+5 and 6. No retries yet: a failed message parks in the PEL until M5.
 
 **Goal: publish `donkeyq` to npm (M9).** people-pro is explicitly out of scope —
 see [DECISIONS #15](../design-docs/DECISIONS.md#15-donkeyq-ships-standalone-people-pro-is-not-in-scope--2026-08-01).
-Next up: M4.
+Next up: M5.
 
 ## Milestones
 
@@ -26,10 +26,8 @@ Redis, and so the two constraints that need genuine invention (H1/H2 in
   [PROGRESS](../design-docs/PROGRESS.md).
 - ~~**M3 — Connection + client skeleton + publish.**~~ Done 2026-08-01, see
   [PROGRESS](../design-docs/PROGRESS.md).
-- **M4 — Consumer.** The `XREADGROUP` loop, NACK-on-error, `ensureGroup` and the
-  `NOGROUP`-recreates-at-`"0"` recovery rule. Then graceful shutdown: the
-  disconnect-to-interrupt trick and the `AbortSignal` drain. **The riskiest
-  milestone** — budget real time for the shutdown tests.
+- ~~**M4 — Consumer.**~~ Done 2026-08-01, see
+  [PROGRESS](../design-docs/PROGRESS.md).
 - **M5 — Reclaimer + Lua.** Both scripts wired up, the PEL scan, backoff
   (cap-then-jitter), retry stream, DLQ, `onDlq`, poison routing. The reclaimer
   and end-to-end suites are the real spec.

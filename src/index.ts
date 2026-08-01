@@ -22,8 +22,9 @@
  * ```
  */
 
-export { DonkeyQ, DEFAULT_URL } from './client.js';
-export type { DonkeyQOptions, PublishOptions } from './client.js';
+export { DonkeyQ, DEFAULT_URL, DEFAULT_DRAIN_TIMEOUT_MS } from './client.js';
+export type { DonkeyQOptions, PublishOptions, SubscribeOptions } from './client.js';
+export type { Handler, HandlerContext } from './consumer.js';
 export { DecodeError, DonkeyQError, EncodeError, UnredrivableError, ValidationError } from './errors.js';
 export type { ValidationIssue } from './errors.js';
 export type { Message } from './envelope.js';

@@ -27,4 +27,33 @@ export const redisAvailable = async (): Promise<boolean> => {
 };
 
 /** Every test key is namespaced and torn down, so runs never collide. */
-export const uniqueStream = (label: string): string => `dq-test-${label}-${process.pid}-${Date.now()}`;
+export const uniqueStream = (label: string): string =>
+  `dq-test-${label}-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+/**
+ * Poll until `predicate` holds.
+ *
+ * Consumer tests are inherently about background loops, so "wait for the effect"
+ * beats a fixed sleep: it is both faster when things work and clearer when they
+ * do not.
+ */
+export const waitFor = async (
+  predicate: () => boolean | Promise<boolean>,
+  options: { timeoutMs?: number; label?: string } = {},
+): Promise<void> => {
+  const timeoutMs = options.timeoutMs ?? 5_000;
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    if (await predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+
+  throw new Error(`waitFor timed out after ${timeoutMs}ms: ${options.label ?? 'condition not met'}`);
+};
+
+/** The number of entries delivered to `group` but not yet acked (the PEL size). */
+export const pendingCount = async (client: Redis, key: string, group: string): Promise<number> => {
+  const summary = (await client.xpending(key, group)) as [number, string | null, string | null, unknown];
+  return summary[0];
+};

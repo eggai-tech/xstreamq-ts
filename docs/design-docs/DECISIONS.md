@@ -225,3 +225,33 @@ client that PINGs before a command is documented rather than emulated.
 `commandTimeout` stays unset by default and is warned about when a caller sets it
 at or below a blocking read's duration — that combination makes a *healthy* idle
 queue error on every read, which looks exactly like an outage.
+
+### 21. `group` is required on `subscribe` — 2026-08-01
+
+No defaulting it from the handler's function name. A minifier renames functions,
+so the same code would use one group in development and another in a production
+build — and because a new group is created at the tail (`startFrom: '$'`), the
+first deploy after enabling minification would silently skip every message
+already in the stream, with nothing in the logs to say why.
+
+It is one required string against a class of bug that is invisible until it costs
+you messages.
+
+### 22. Shutdown must not wait on a handler it has abandoned — 2026-08-01
+
+Found by a test, and it is subtle enough to write down.
+
+The consume loop `await`s each dispatch. So when the drain timeout expires and
+`stop()` decides to leave an overrunning handler running, the loop is *still*
+awaiting that same promise — and `stop()` awaits the loop. The result is that
+shutdown waits for the full handler anyway, exactly the behaviour `drainTimeoutMs`
+exists to prevent. The abort fires, the log says "continuing shutdown", and
+nothing continues.
+
+The fix is one promise per consumer run, resolved when the drain gives up. Each
+dispatch is awaited as `Promise.race([dispatch, abandoned])`, so abandoning a
+handler releases the loop immediately. The orphaned dispatch keeps its own
+`.catch` so it cannot surface later as an unhandled rejection.
+
+The general rule: **anything shutdown has decided to stop waiting for must be
+released everywhere it is awaited, not just where the decision was made.**

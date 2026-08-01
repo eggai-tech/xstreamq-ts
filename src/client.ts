@@ -15,18 +15,36 @@
  * Result plumbing stays where it belongs — inside.
  */
 
+import os from 'node:os';
 import type { Redis, RedisOptions } from 'ioredis';
 
-import { createClient, registerScripts, type ScriptedRedis } from './connection.js';
+import { createClient, duplicateForLoop, registerScripts, type ScriptedRedis } from './connection.js';
+import { Consumer, type Handler } from './consumer.js';
 import { decodeLenient, encode, type EnvelopeFields, type Message } from './envelope.js';
 import { DonkeyQError } from './errors.js';
 import * as keys from './keys.js';
 import { silentLogger, type Logger } from './logger.js';
 import { fieldsToObject, type RawEntry } from './replies.js';
 import { isErr, ok, pipeAsync, type Result } from './result.js';
-import { resolveSchema, type SchemaSpec } from './schema.js';
+import { resolveSchema, type Schema, type SchemaSpec } from './schema.js';
 
 export const DEFAULT_URL = 'redis://localhost:6379';
+
+/**
+ * Long enough for a normal handler to finish on a deploy, bounded so a stuck one
+ * cannot hold shutdown open forever.
+ */
+export const DEFAULT_DRAIN_TIMEOUT_MS = 30_000;
+
+/**
+ * Stable for this process and unique across processes and hosts, so workers
+ * sharing a group each claim a distinct consumer name — and so a distinct slice
+ * of the PEL. The counter disambiguates two `DonkeyQ` instances *inside* one
+ * process, which would otherwise collide on hostname-pid and share one consumer
+ * identity.
+ */
+let instanceCounter = 0;
+const nextInstanceId = (): string => `${os.hostname()}-${process.pid}-${instanceCounter++}`;
 
 export interface DonkeyQOptions {
   /** Redis URL. Ignored when {@link DonkeyQOptions.redis} is given. */
@@ -69,10 +87,64 @@ export interface PublishOptions {
   schema?: SchemaSpec;
 }
 
+export interface SubscribeOptions {
+  /**
+   * The consumer group — **required**, and the unit everything else is keyed on.
+   *
+   * Deliberately not defaulted from the handler's name: a minifier renames
+   * functions, which would silently change the group name on a production build
+   * and hand the deploy a brand-new group starting at the tail (DECISIONS #21).
+   */
+  group: string;
+  /** This worker's consumer name within the group. Defaults to a per-instance id. */
+  consumer?: string;
+  /** How long a read blocks before looping. Lower is not better — it just spins. */
+  blockMs?: number;
+  /** Entries per read. */
+  count?: number;
+  /** Validate bodies on the way in; a body that fails is poison, not a crash. */
+  schema?: SchemaSpec;
+  /**
+   * `'$'` (tail, the default) or `'0'` (head).
+   *
+   * Only applies the **first time** the group is created. After that the group
+   * durably resumes from its own position, so restarting a consumer never
+   * re-reads acked messages regardless of this setting.
+   */
+  startFrom?: '$' | '0';
+}
+
+interface Subscription {
+  stream: string;
+  streamKey: string;
+  group: string;
+  handler: Handler;
+  consumerName: string;
+  blockMs: number;
+  count: number;
+  schema: Schema | undefined;
+  startFrom: '$' | '0';
+}
+
 /** Unwrap at the public boundary: a Result error becomes a rejected promise. */
 const orThrow = <T>(result: Result<T, Error>): T => {
   if (isErr(result)) throw result.error;
   return result.value;
+};
+
+const validateSubscribeOptions = (options: SubscribeOptions): void => {
+  if (typeof options.group !== 'string' || options.group.trim() === '') {
+    throw new DonkeyQError('subscribe requires a non-empty group');
+  }
+  if (options.blockMs !== undefined && options.blockMs <= 0) {
+    throw new DonkeyQError('blockMs must be > 0 (it is how long a read parks before looping)');
+  }
+  if (options.count !== undefined && options.count <= 0) {
+    throw new DonkeyQError('count must be > 0 (it is how many entries one read may return)');
+  }
+  if (options.startFrom !== undefined && options.startFrom !== '$' && options.startFrom !== '0') {
+    throw new DonkeyQError(`startFrom must be '$' (tail, the default) or '0' (head); got ${String(options.startFrom)}`);
+  }
 };
 
 export class DonkeyQ {
@@ -82,6 +154,10 @@ export class DonkeyQ {
   readonly #retryMaxLen: number | undefined;
   readonly #registryKey: string;
   readonly #logger: Logger;
+
+  readonly #instance = nextInstanceId();
+  readonly #subscriptions: Subscription[] = [];
+  readonly #consumers: Consumer[] = [];
 
   #client: ScriptedRedis | undefined;
   #running = false;
@@ -110,9 +186,50 @@ export class DonkeyQ {
     return this.#registryKey;
   }
 
+  // -- registration ------------------------------------------------------
+
+  /**
+   * Register `handler` on `stream`. If the queue is already started, the
+   * subscription goes live immediately.
+   *
+   * The handler receives `(message, ctx)`. Throwing from it is how you say "this
+   * failed": the entry is deliberately left un-acked, so it stays in the PEL and
+   * the reclaimer retries it. Handlers must therefore be idempotent.
+   */
+  async subscribe<T = unknown>(stream: string, handler: Handler<T>, options: SubscribeOptions): Promise<void> {
+    validateSubscribeOptions(options);
+
+    const group = options.group;
+    if (this.#subscriptions.some((s) => s.stream === stream && s.group === group)) {
+      throw new DonkeyQError(
+        `(${stream}, group=${group}) is already subscribed on this DonkeyQ; a second ` +
+          'registration would compete for the same PEL slice — use a distinct group, or a ' +
+          'second DonkeyQ instance for parallel workers',
+      );
+    }
+
+    const subscription: Subscription = {
+      stream,
+      streamKey: keys.streamKey(stream),
+      group,
+      handler: handler as Handler,
+      consumerName: options.consumer ?? `${group}-${this.#instance}`,
+      blockMs: options.blockMs ?? 2_000,
+      count: options.count ?? 10,
+      schema: orThrow(resolveSchema(options.schema)),
+      startFrom: options.startFrom ?? '$',
+    };
+
+    this.#subscriptions.push(subscription);
+    if (this.#running) await this.#activate(subscription);
+  }
+
   // -- lifecycle ---------------------------------------------------------
 
-  /** Connect and register the Lua scripts. Idempotent. */
+  /**
+   * Connect, register the Lua scripts, and bring every registered subscription
+   * live. Idempotent.
+   */
   async start(): Promise<void> {
     if (this.#running) return;
 
@@ -120,22 +237,59 @@ export class DonkeyQ {
     this.#client = registerScripts(client);
     this.#running = true;
     this.#logger.debug('started', { url: this.#providedClient ? '<provided client>' : this.#url });
+
+    for (const subscription of this.#subscriptions) {
+      await this.#activate(subscription);
+    }
   }
 
   /**
-   * Stop cleanly.
+   * Stop cleanly: drain in-flight handlers, then close.
    *
-   * A client donkeyq opened is closed here; one that was handed to it is left
-   * alone, because the caller may still be using it.
+   * Consumers drain concurrently, so the whole stop is bounded by
+   * `drainTimeoutMs` rather than the sum across them. A client donkeyq opened is
+   * closed here; one that was handed to it is left alone, because the caller may
+   * still be using it.
    */
-  async stop(): Promise<void> {
+  async stop(options: { drainTimeoutMs?: number } = {}): Promise<void> {
     this.#running = false;
+    const drainTimeoutMs = options.drainTimeoutMs ?? DEFAULT_DRAIN_TIMEOUT_MS;
+
+    // allSettled, not all: one consumer failing to shut down cleanly must not
+    // strand the others or skip closing the connection.
+    await Promise.allSettled(this.#consumers.map((consumer) => consumer.stop({ drainTimeoutMs })));
+    this.#consumers.length = 0;
 
     if (this.#client !== undefined && this.#providedClient === undefined) {
       await this.#client.quit().catch(() => this.#client?.disconnect());
     }
     this.#client = undefined;
     this.#logger.debug('stopped');
+  }
+
+  /** Give one subscription its own connection and start its loop. */
+  async #activate(subscription: Subscription): Promise<void> {
+    // A dedicated connection per blocking loop is mandatory, not an optimisation:
+    // ioredis multiplexes one socket, so a blocking read on the shared client
+    // would stall every publish and ack in the process behind it.
+    const connection = duplicateForLoop(this.#require());
+
+    const consumer = new Consumer({
+      client: connection,
+      stream: subscription.streamKey,
+      group: subscription.group,
+      consumer: subscription.consumerName,
+      handler: subscription.handler,
+      logger: this.#logger,
+      blockMs: subscription.blockMs,
+      count: subscription.count,
+      schema: subscription.schema,
+      startFrom: subscription.startFrom,
+    });
+
+    await consumer.ensureGroup();
+    consumer.start();
+    this.#consumers.push(consumer);
   }
 
   #clientOptions(): { redisOptions?: RedisOptions; logger: Logger } {
