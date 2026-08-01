@@ -185,3 +185,35 @@ loop for good), and an ack that fails. All three must leave the loop delivering.
 `xreadgroup` instantly, so the loop spun as fast as it could and `vi.fn()`
 retained every call — the run died with a V8 heap OOM after 35s. Any fake for a
 blocking read has to actually idle.
+
+### 2026-08-01 — M5: the reclaimer
+
+Retries, backoff, the retry stream and the DLQ. 204 tests green on both ioredis
+majors. **donkeyq now does the thing it exists to do**: a failed message is
+redelivered and, eventually, parked in a DLQ instead of lost.
+
+- **`reclaimer.ts`** — the PEL scan with exclusive-range pagination, the backoff
+  escalation, both atomic scripts driven through `defineCommand`, `onDlq`, and
+  per-entry isolation so one unprocessable entry cannot stall everything behind
+  it. `reclaimOnce` is public so tests drive a deterministic scan instead of
+  waiting on an interval timer — the difference between a suite that runs in
+  seconds and one that runs in minutes.
+- **`client.ts`** — the retry options, the retry consumer on its own group, and
+  two reclaimer configs per subscription: main → retry, and retry → itself. The
+  second one re-queues the retry stream to *itself* rather than to a
+  `.retry.retry`, which would fork the retry chain in two.
+- **`effectiveIdleMs`** is exported and takes an injectable `random`, so the
+  backoff maths is unit-tested with no Redis and no clock.
+
+**The cap-then-jitter invariant now has a test that would actually catch a
+regression**: 100 entries escalated well past the cap must produce >50 distinct
+thresholds. Reverse the order and they all collapse onto the cap — a thundering
+herd at precisely the moment jitter exists to prevent one.
+
+**Retry tuning without `retryOnIdleMs` now throws (DECISIONS #23)** instead of
+being silently ignored. Setting `maxRetries: 5` and a backoff curve while having
+no reclaimer at all is a subscriber that believes it is covered and is not.
+
+**One test I got wrong.** I asserted a `retry` outcome for an entry at `rc 3`
+under `maxRetries: 2` — which correctly routes to the DLQ. The code was right;
+the fixture was.

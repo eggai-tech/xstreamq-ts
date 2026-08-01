@@ -6,13 +6,14 @@ Next steps and open questions **only**. Settled calls go to
 
 ## Where we are
 
-M4 is done — the consume loop, `subscribe`, NACK-on-error, `NOGROUP` recovery and
-graceful shutdown with the `AbortSignal` drain. 173 tests green, on both ioredis
-5 and 6. No retries yet: a failed message parks in the PEL until M5.
+M5 is done — retries, backoff, the retry stream and the DLQ. 204 tests green on
+both ioredis 5 and 6. **The library now does what it exists to do**: publish,
+consume, retry with backoff, dead-letter. What is left is the ops surface,
+dedupe, the CLI and packaging.
 
 **Goal: publish `donkeyq` to npm (M9).** people-pro is explicitly out of scope —
 see [DECISIONS #15](../design-docs/DECISIONS.md#15-donkeyq-ships-standalone-people-pro-is-not-in-scope--2026-08-01).
-Next up: M5.
+Next up: M6.
 
 ## Milestones
 
@@ -28,9 +29,9 @@ Redis, and so the two constraints that need genuine invention (H1/H2 in
   [PROGRESS](../design-docs/PROGRESS.md).
 - ~~**M4 — Consumer.**~~ Done 2026-08-01, see
   [PROGRESS](../design-docs/PROGRESS.md).
-- **M5 — Reclaimer + Lua.** Both scripts wired up, the PEL scan, backoff
-  (cap-then-jitter), retry stream, DLQ, `onDlq`, poison routing. The reclaimer
-  and end-to-end suites are the real spec.
+- ~~**M5 — Reclaimer + Lua.**~~ Done 2026-08-01, see
+  [PROGRESS](../design-docs/PROGRESS.md). (`redrive.lua` is registered and smoke
+  tested; the public redrive API it backs lands in M6.)
 - **M6 — Ops surface.** `pending` / `lag` / `dlqMessages` / `compact` /
   `redrive*` / `purge*` / `healthy`, and the `donkeyq:registry` writes.
 - **M7 — Dedupe.** `dedupeTtlMs`, marker-after-handler-before-ack ordering,

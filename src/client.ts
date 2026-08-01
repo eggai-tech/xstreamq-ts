@@ -25,6 +25,13 @@ import { DonkeyQError } from './errors.js';
 import * as keys from './keys.js';
 import { silentLogger, type Logger } from './logger.js';
 import { fieldsToObject, type RawEntry } from './replies.js';
+import {
+  DEFAULT_MAX_RETRIES,
+  DEFAULT_RECLAIM_INTERVAL_MS,
+  Reclaimer,
+  type OnDlq,
+  type ReclaimerConfig,
+} from './reclaimer.js';
 import { isErr, ok, pipeAsync, type Result } from './result.js';
 import { resolveSchema, type Schema, type SchemaSpec } from './schema.js';
 
@@ -112,6 +119,34 @@ export interface SubscribeOptions {
    * re-reads acked messages regardless of this setting.
    */
   startFrom?: '$' | '0';
+
+  /**
+   * How long a delivery may sit un-acked before it is treated as failed and
+   * retried — the visibility timeout.
+   *
+   * **Retries are opt-in, and this is the switch.** Leave it unset and there is
+   * no reclaimer for this subscription at all: a failed delivery parks in the PEL
+   * forever, neither lost nor retried. That is deliberate — no retry config, no
+   * background cost — but it is the sharpest default in the library.
+   */
+  retryOnIdleMs?: number;
+  /**
+   * Attempts before a message goes to the DLQ. Defaults to 5.
+   *
+   * `null` means unlimited: the message is retried forever and **no DLQ is
+   * created**. Only meaningful alongside `retryOnIdleMs`.
+   */
+  maxRetries?: number | null;
+  /** How often the reclaimer scans the PEL. Defaults to 15s. */
+  reclaimIntervalMs?: number;
+  /** Each attempt waits `retryOnIdleMs * multiplier ** retryCount`. 1 = constant cadence. */
+  backoffMultiplier?: number;
+  /** Caps the backoff escalation. Jitter is applied on top of the cap, not under it. */
+  backoffMaxMs?: number;
+  /** `0..1`. Spreads a cohort that failed together so they do not all come due at once. */
+  backoffJitter?: number;
+  /** Called after a message lands in the DLQ. Throwing from it is logged, never fatal. */
+  onDlq?: OnDlq;
 }
 
 interface Subscription {
@@ -124,6 +159,16 @@ interface Subscription {
   count: number;
   schema: Schema | undefined;
   startFrom: '$' | '0';
+  /** `undefined` means retries are off, and so is the reclaimer. */
+  retryOnIdleMs: number | undefined;
+  retryStream: string | undefined;
+  dlqStream: string | undefined;
+  maxRetries: number | undefined;
+  reclaimIntervalMs: number;
+  backoffMultiplier: number;
+  backoffMaxMs: number | undefined;
+  backoffJitter: number;
+  onDlq: OnDlq | undefined;
 }
 
 /** Unwrap at the public boundary: a Result error becomes a rejected promise. */
@@ -145,6 +190,49 @@ const validateSubscribeOptions = (options: SubscribeOptions): void => {
   if (options.startFrom !== undefined && options.startFrom !== '$' && options.startFrom !== '0') {
     throw new DonkeyQError(`startFrom must be '$' (tail, the default) or '0' (head); got ${String(options.startFrom)}`);
   }
+  validateRetryOptions(options);
+};
+
+const validateRetryOptions = (options: SubscribeOptions): void => {
+  if (options.retryOnIdleMs !== undefined && options.retryOnIdleMs <= 0) {
+    throw new DonkeyQError(
+      'retryOnIdleMs must be > 0 (it is how long a delivery may sit un-acked before the ' +
+        'reclaimer treats it as failed); omit it to disable retries entirely',
+    );
+  }
+  if (options.reclaimIntervalMs !== undefined && options.reclaimIntervalMs <= 0) {
+    throw new DonkeyQError('reclaimIntervalMs must be > 0 (0 would busy-loop the reclaimer against Redis)');
+  }
+  if (options.maxRetries !== undefined && options.maxRetries !== null && options.maxRetries < 1) {
+    throw new DonkeyQError('maxRetries must be >= 1, or null for unlimited retries');
+  }
+  if (options.backoffMultiplier !== undefined && options.backoffMultiplier < 1) {
+    throw new DonkeyQError(
+      'backoffMultiplier must be >= 1 (1 is a constant cadence; below 1 would retry a ' +
+        'message faster the more it fails)',
+    );
+  }
+  if (options.backoffJitter !== undefined && (options.backoffJitter < 0 || options.backoffJitter > 1)) {
+    throw new DonkeyQError('backoffJitter must be between 0 and 1');
+  }
+
+  // Backoff and DLQ settings are meaningless without a visibility timeout, and
+  // silently ignoring them is how a subscriber ends up with no retries at all
+  // while believing it has tuned them.
+  const retryTuning =
+    options.backoffMultiplier !== undefined ||
+    options.backoffMaxMs !== undefined ||
+    options.backoffJitter !== undefined ||
+    options.onDlq !== undefined ||
+    options.maxRetries !== undefined ||
+    options.reclaimIntervalMs !== undefined;
+
+  if (retryTuning && options.retryOnIdleMs === undefined) {
+    throw new DonkeyQError(
+      'maxRetries / reclaimIntervalMs / backoff* / onDlq all require retryOnIdleMs — ' +
+        'without it there is no reclaimer, so none of them would do anything',
+    );
+  }
 };
 
 export class DonkeyQ {
@@ -160,6 +248,7 @@ export class DonkeyQ {
   readonly #consumers: Consumer[] = [];
 
   #client: ScriptedRedis | undefined;
+  #reclaimer: Reclaimer | undefined;
   #running = false;
 
   constructor(options: DonkeyQOptions = {}) {
@@ -208,6 +297,11 @@ export class DonkeyQ {
       );
     }
 
+    const retryOnIdleMs = options.retryOnIdleMs;
+    const retriesOn = retryOnIdleMs !== undefined;
+    // `null` is the explicit "retry forever", which also means no DLQ to route to.
+    const maxRetries = options.maxRetries === null ? undefined : (options.maxRetries ?? DEFAULT_MAX_RETRIES);
+
     const subscription: Subscription = {
       stream,
       streamKey: keys.streamKey(stream),
@@ -218,6 +312,15 @@ export class DonkeyQ {
       count: options.count ?? 10,
       schema: orThrow(resolveSchema(options.schema)),
       startFrom: options.startFrom ?? '$',
+      retryOnIdleMs,
+      retryStream: retriesOn ? keys.retryKey(stream, group) : undefined,
+      dlqStream: retriesOn && maxRetries !== undefined ? keys.dlqKey(stream, group) : undefined,
+      maxRetries: retriesOn ? maxRetries : undefined,
+      reclaimIntervalMs: options.reclaimIntervalMs ?? DEFAULT_RECLAIM_INTERVAL_MS,
+      backoffMultiplier: options.backoffMultiplier ?? 1,
+      backoffMaxMs: options.backoffMaxMs,
+      backoffJitter: options.backoffJitter ?? 0,
+      onDlq: options.onDlq,
     };
 
     this.#subscriptions.push(subscription);
@@ -260,6 +363,11 @@ export class DonkeyQ {
     await Promise.allSettled(this.#consumers.map((consumer) => consumer.stop({ drainTimeoutMs })));
     this.#consumers.length = 0;
 
+    if (this.#reclaimer !== undefined) {
+      await this.#reclaimer.stop();
+      this.#reclaimer = undefined;
+    }
+
     if (this.#client !== undefined && this.#providedClient === undefined) {
       await this.#client.quit().catch(() => this.#client?.disconnect());
     }
@@ -267,29 +375,87 @@ export class DonkeyQ {
     this.#logger.debug('stopped');
   }
 
-  /** Give one subscription its own connection and start its loop. */
+  /** Give one subscription its own connection(s) and start its loop(s). */
   async #activate(subscription: Subscription): Promise<void> {
-    // A dedicated connection per blocking loop is mandatory, not an optimisation:
-    // ioredis multiplexes one socket, so a blocking read on the shared client
-    // would stall every publish and ack in the process behind it.
-    const connection = duplicateForLoop(this.#require());
-
-    const consumer = new Consumer({
-      client: connection,
+    await this.#startConsumer(subscription, {
       stream: subscription.streamKey,
       group: subscription.group,
       consumer: subscription.consumerName,
+      startFrom: subscription.startFrom,
+    });
+
+    if (subscription.retryStream === undefined || subscription.retryOnIdleMs === undefined) return;
+
+    // The retry stream gets its own consumer, on its own group. Same handler:
+    // a retry is the same work, just later.
+    const retryGroup = keys.retryGroup(subscription.group);
+    await this.#startConsumer(subscription, {
+      stream: subscription.retryStream,
+      group: retryGroup,
+      consumer: `${retryGroup}-${this.#instance}`,
+      startFrom: '$',
+    });
+
+    const reclaimer = this.#requireReclaimer();
+    // One reclaimer over the main stream's PEL → the retry stream (or the DLQ).
+    reclaimer.add(this.#reclaimerConfig(subscription, subscription.streamKey, subscription.group));
+    // …and one over the retry stream's own PEL, re-queueing to itself. Pointing
+    // it at a `.retry.retry` stream instead would fork the retry chain in two.
+    reclaimer.add(this.#reclaimerConfig(subscription, subscription.retryStream, retryGroup));
+    reclaimer.start();
+  }
+
+  async #startConsumer(
+    subscription: Subscription,
+    where: { stream: string; group: string; consumer: string; startFrom: '$' | '0' },
+  ): Promise<void> {
+    // A dedicated connection per blocking loop is mandatory, not an optimisation:
+    // ioredis multiplexes one socket, so a blocking read on the shared client
+    // would stall every publish and ack in the process behind it.
+    const consumer = new Consumer({
+      client: duplicateForLoop(this.#require()),
+      stream: where.stream,
+      group: where.group,
+      consumer: where.consumer,
       handler: subscription.handler,
       logger: this.#logger,
       blockMs: subscription.blockMs,
       count: subscription.count,
       schema: subscription.schema,
-      startFrom: subscription.startFrom,
+      startFrom: where.startFrom,
     });
 
     await consumer.ensureGroup();
     consumer.start();
     this.#consumers.push(consumer);
+  }
+
+  #reclaimerConfig(subscription: Subscription, stream: string, group: string): ReclaimerConfig {
+    /* c8 ignore next */
+    if (subscription.retryStream === undefined || subscription.retryOnIdleMs === undefined) {
+      throw new DonkeyQError('internal: reclaimer configured for a subscription without retries');
+    }
+
+    return {
+      stream,
+      group,
+      retryStream: subscription.retryStream,
+      dlqStream: subscription.dlqStream,
+      minIdleMs: subscription.retryOnIdleMs,
+      intervalMs: subscription.reclaimIntervalMs,
+      maxRetries: subscription.maxRetries,
+      retryMaxLen: this.#retryMaxLen,
+      onDlq: subscription.onDlq,
+      backoffMultiplier: subscription.backoffMultiplier,
+      backoffMaxMs: subscription.backoffMaxMs,
+      backoffJitter: subscription.backoffJitter,
+    };
+  }
+
+  /** The reclaimer gets its own connection, like every other background loop. */
+  #requireReclaimer(): Reclaimer {
+    this.#reclaimer ??= new Reclaimer(duplicateForLoop(this.#require()), this.#logger);
+    return this.#reclaimer;
   }
 
   #clientOptions(): { redisOptions?: RedisOptions; logger: Logger } {

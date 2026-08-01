@@ -30,6 +30,8 @@ export type { ValidationIssue } from './errors.js';
 export type { Message } from './envelope.js';
 export { consoleLogger, silentLogger } from './logger.js';
 export type { Logger, LogFields } from './logger.js';
+export { DEFAULT_MAX_RETRIES, DEFAULT_RECLAIM_INTERVAL_MS } from './reclaimer.js';
+export type { OnDlq } from './reclaimer.js';
 export type { Schema, SchemaSpec, StandardSchemaV1 } from './schema.js';
 
 export const version = '0.1.0';

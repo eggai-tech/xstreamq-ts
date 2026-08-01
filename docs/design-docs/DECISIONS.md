@@ -255,3 +255,19 @@ handler releases the loop immediately. The orphaned dispatch keeps its own
 
 The general rule: **anything shutdown has decided to stop waiting for must be
 released everywhere it is awaited, not just where the decision was made.**
+
+### 23. Retry tuning without `retryOnIdleMs` is an error, not a no-op — 2026-08-01
+
+`maxRetries`, `reclaimIntervalMs`, `backoff*` and `onDlq` all throw when
+`retryOnIdleMs` is absent, rather than being quietly ignored.
+
+Retries being opt-in is the sharpest default in the library: with no
+`retryOnIdleMs` there is no reclaimer at all, and a failed delivery parks in the
+PEL forever. The failure mode this prevents is a subscriber that has carefully
+set `maxRetries: 5` and a backoff curve, believes it is covered, and in fact has
+no retries whatsoever. Every one of those options is evidence the user *wanted*
+retries, so the honest response is to say the switch is off, at registration,
+rather than at 3am.
+
+`maxRetries: null` remains the explicit way to say "retry forever, no DLQ" — an
+intent, not an omission.
