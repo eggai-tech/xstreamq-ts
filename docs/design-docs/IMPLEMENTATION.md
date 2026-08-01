@@ -1,0 +1,152 @@
+# IMPLEMENTATION — rules, hazards, and conventions
+
+The working reference for writing the code. [DESIGN](DESIGN.md) says what the
+system is; this says how the files are allowed to behave. Read it alongside the
+file being worked on.
+
+## Module responsibilities
+
+| File | Role |
+|---|---|
+| `envelope.ts` | encode / decode / decodeLenient, `Message` (an interface plus a `dedupId` getter) |
+| `keys.ts` | pure string functions, hash-tagged key naming |
+| `errors.ts` | `Error` subclasses; set `name`, keep the hierarchy |
+| `schema.ts` | Standard Schema plus the `dump`/`load` escape hatch |
+| `connection.ts` | the **one** factory that creates a Redis client; also script registration |
+| `consumer.ts` | one `XREADGROUP` loop per (stream, group). **The hardest file** — no cancellation |
+| `reclaimer.ts` | the PEL scan, backoff, and the atomic move |
+| `client.ts` | `DonkeyQ` — publish, subscribe, lifecycle, inspection, ops |
+| `cli.ts` | the ops CLI, on one zero-dependency argument parser |
+| `lua/*.lua` | the atomic reclaim and redrive scripts — the correctness core |
+
+## Conventions
+
+| Concern | The rule here |
+|---|---|
+| sleeping in a loop | an abortable `sleep(ms, signal)` helper — a bare `setTimeout` promise cannot be interrupted by `stop()` |
+| background tasks | store the promise and attach a `.catch` **at creation** |
+| waiting on many | `Promise.all`, or `allSettled` in teardown paths |
+| timeouts | `Promise.race([p, timeout])` — note it does **not** cancel `p` |
+| logging | the injectable logger seam (`logger.ts`); no global logger in a library |
+| options | an `interface` plus a `resolve*Options` function applying defaults |
+| JSON bodies | `JSON.stringify(x)` — already compact, no separator options needed |
+| Redis errors | ioredis `ReplyError`; match on `e.message.includes('NOGROUP')` |
+| parsing ints | `Number.parseInt(x, 10)` **with a `Number.isNaN` guard** — `parseInt` returns `NaN`, it does not throw |
+
+## Hazards
+
+### H1. Single-socket head-of-line blocking
+
+The defining structural constraint. `ioredis` multiplexes every command over one
+socket, so an `XREADGROUP … BLOCK 2000` on a shared client stalls every publish
+and ack in the process behind it.
+
+**Rule:** every blocking loop owns a dedicated connection (`duplicate()`). See
+[DESIGN](DESIGN.md#1-one-connection-per-blocking-loop) for the full topology.
+
+### H2. Cancellation does not exist
+
+Nothing in flight can be revoked, so the two shutdown paths are built out of what
+JavaScript does have:
+
+- Interrupting a blocked read → `disconnect()` the consumer's own connection.
+- Draining in-flight work → `Promise.race` plus an `AbortSignal` (DECISIONS #7).
+
+Do not try to emulate cancellation with a wrapper. The honest, documented
+limitation is better than a leaky abstraction in a reliability library.
+
+### H3. `Infinity` must be clamped before it reaches Lua
+
+`_effectiveIdleMs` computes `minIdleMs * multiplier ** retryCount`, which
+silently yields `Infinity` once the exponent runs away. Keep an explicit
+`Infinity` check **before** jitter: `Infinity * (1 + j)` is still `Infinity`, and
+it must never be passed as `ARGV[3]`, where Lua's `tonumber` gives `inf` and the
+idle comparison never fires. Clamp before the call.
+
+### H4. ioredis reply shapes
+
+Replies come back as flat arrays, not objects. Write the helpers **once**, in one
+module, and let every call site use them.
+
+- `xpending(key, group, '-', '+', 100)` → `[id, consumer, idleMs, deliveryCount][]`,
+  so the scan wants `entry[0]` and `entry[2]`.
+- `xpending(key, group)` (summary form) → `[count, minId, maxId, consumers]`.
+- `xinfoGroups` → a flat `[k, v, k, v, …]` array per group; needs a
+  pairs-to-object helper. `lag` may be `null` (Redis < 7, or post-trim).
+- `xrange` → `[id, [k, v, k, v, …]][]`; one `fieldsToObject` helper everywhere.
+- `xreadgroup` → `[streamKey, [[id, fields], …]][]`, or **`null`** on block
+  timeout. Check for `null`, not falsy-length.
+
+### H5. Never put a Buffer-returning call on the envelope path
+
+ioredis returns strings unless you use the `*Buffer` variants. The envelope codec
+assumes strings end to end; introducing a Buffer-returning call anywhere on that
+path breaks decode in a way unit tests on plain fixtures will not catch.
+
+### H6. Connection resilience
+
+Exactly one factory creates every client, so it is impossible to spawn a
+non-resilient connection. That structural guarantee is the point of
+`connection.ts` — keep it in the file's header comment.
+
+- `keepAlive: 30000` — ms before the first probe (Node's `socket.setKeepAlive`).
+  The per-probe interval and count are **not** exposed and fall back to OS
+  defaults. Accept it and document the difference: detection is on the order of a
+  minute, versus the ~2h OS default with keepalive off.
+- ioredis has no `health_check_interval`. `enableReadyCheck` plus auto-reconnect
+  with `retryStrategy` covers the intent differently. Whether an explicit
+  idle-PING loop is worth adding is an open question for M3 (see PLAN).
+- The `unix://` special-case applies: no TCP keepalive on a unix socket.
+- **A command timeout at or below `blockMs` makes a healthy idle queue error on
+  every read.** If the option is exposed, validate it.
+
+### H7. Three things in `reclaim.lua` look like bugs and are not
+
+- A missing or non-numeric `rc` is treated as `0`, **not** as poison. The envelope
+  is an open contract; a foreign producer may write a bare `{b=...}` entry, and
+  the codec defaults `rc` to 0. If Lua disagreed, the first handler failure would
+  skip every retry (straight to DLQ) or, with unlimited retries, ack-and-drop.
+- Only a missing **`b`** is poison.
+- The DLQ `XADD` passes `cap = -1` unconditionally. The DLQ is never trimmed,
+  regardless of `retryMaxLen`.
+
+### H8. `onDlq` callback ordering
+
+The callback fires *after* the atomic move, and receives `(body, originalId,
+count)` where `originalId` is the stamped `oid`, falling back to the current id —
+because after a retry hop the current id is a retry-stream id. A callback that
+throws is caught and logged; it must never break the scan.
+
+### H9. Consumer identity
+
+Build it from `os.hostname()` + `process.pid` + a module-level counter, so two
+`DonkeyQ` instances in one process do not collide on one PEL identity. It matters
+for PEL attribution and for competing consumers across replicas.
+
+### H10. Registry writes are best-effort — but only for Redis errors
+
+`registerInRegistry` swallows Redis errors only. Anything else propagates,
+because it would be a real bug. The easy mistake is a blanket `catch {}`.
+
+## Test plan
+
+The suite is the behavioural spec — it encodes the edge cases behind the
+invariants in [DESIGN](DESIGN.md#invariants). Priority order, since some areas
+carry far more signal than others:
+
+1. **Pure functions, no Redis** — envelope, keys, schema, backoff math. Cheap,
+   high-certainty, and everything else sits on them. Green first.
+2. **Reclaimer and end-to-end integration** — where the real guarantees live.
+   These two are the spec: retry counting, DLQ routing, poison handling, the
+   atomic move under concurrency.
+3. **Consumer and shutdown** — the drain semantics, the disconnect-to-interrupt
+   trick, `AbortSignal` behaviour for cooperative and uncooperative handlers.
+4. **Connection** — the resilience options in H6, and the one-factory rule.
+5. **Redrive, health, validation, CLI.**
+
+Integration tests need a real Redis and skip when unreachable
+(`DONKEYQ_TEST_REDIS_URL`, default `redis://localhost:6399`).
+
+Worth having beyond the obvious: **two donkeyq processes against one Redis**,
+competing on the same group. The single-socket topology (H1) is what makes
+multi-connection behaviour under load worth proving.

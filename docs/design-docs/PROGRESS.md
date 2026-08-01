@@ -1,0 +1,71 @@
+# PROGRESS
+
+Shipped-milestone log. Newest last. Detail moves here out of
+[plan-features/PLAN.md](../plan-features/PLAN.md) as milestones close, so PLAN
+stays short.
+
+---
+
+### 2026-08-01 — Repo opened, docs written
+
+`~/Workspace/01-node/donkeyq-ts` created. No code yet. Wrote the design set:
+
+- [DESIGN.md](DESIGN.md) — the Redis model (stream, consumer group, PEL, ack,
+  plus the reclaim loop) and the TypeScript architecture: the connection topology
+  forced by ioredis's single socket, how a blocked read gets interrupted without
+  cancellation, and what draining can and cannot promise.
+- [DECISIONS.md](DECISIONS.md) — 15 settled calls.
+- [IMPLEMENTATION.md](IMPLEMENTATION.md) — module responsibilities, conventions,
+  and ten hazards where the obvious implementation is wrong.
+- [../plan-features/PLAN.md](../plan-features/PLAN.md) — the milestones and the
+  open questions.
+
+Three decisions taken up front because they shape every file: **ioredis** (its
+`defineCommand` is the EVALSHA primitive the atomic scripts need, and its flat
+array replies are the shape the Lua returns), **Vitest on Node** (the package
+ships to Node; this library lives exactly where Bun and Node semantics differ),
+and **the whole v1 scope before publishing**.
+
+Rocky reviewed the same day and confirmed three things, now folded in: take the
+npm name `donkeyq` and keep the repo `donkeyq-ts` (#14), the all-milliseconds
+option naming (#4), and — the scope change — **publish donkeyq on its own terms
+first; people-pro is out of scope** (#15). M10 (wire into people-pro) is dropped
+from this plan; M9, publishing, is the finish line.
+
+The finding that most shapes the architecture: ioredis multiplexes one socket, so
+a blocking `XREADGROUP` stalls every publish and ack behind it. Per-loop
+dedicated connections become mandatory — and then pay for themselves, since
+disconnecting a consumer's own socket is what lets `stop()` interrupt a blocked
+read on a runtime with no cancellation.
+
+### 2026-08-01 — M1: scaffold
+
+The toolchain, and nothing else. `bun run check` (lua-sync → lint → format →
+typecheck → test) is green, `bun run build` emits ESM + CJS + both `.d.ts`
+flavours, and CI runs the same gate on Node 20/22/24 against a real Redis.
+
+- **`package.json`** — now `donkeyq` 0.1.0, `type: module`, conditional exports
+  with a `.d.cts` for the `require` branch, `engines.node >= 20`, `ioredis` as a
+  peer (and a devDependency, so tests have one). The `bin` entry lands with the
+  CLI in M8 rather than pointing at a file that does not exist yet.
+- **Build** — `tsdown` (DECISIONS #13). `tsc` is typecheck-only (`noEmit`).
+  Strict everything, carried over from Rocky's TS boilerplate:
+  `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`,
+  `noPropertyAccessFromIndexSignature`, plus `verbatimModuleSyntax`.
+- **Lua codegen** — `scripts/gen-lua.mjs` (zero-dep plain JS, since it has to run
+  before anything is built) generates `src/lua.generated.ts` from
+  `src/lua/*.lua`; `--check` is the CI gate.
+  `tests/unit/lua-generated.test.ts` asserts the same invariant at runtime, so
+  what ships to Redis cannot drift from the `.lua` source.
+- **Tests** — Vitest on Node. Split by directory (`tests/unit`,
+  `tests/integration`) rather than by tag, and `fileParallelism` is off because
+  integration files share one Redis. `tests/helpers/redis.ts` owns
+  `DONKEYQ_TEST_REDIS_URL` (default `redis://localhost:6399`) and the
+  skip-when-unreachable probe; both paths were exercised. `docker-compose.yml`
+  runs Redis 7 with AOF on — the durability posture the guarantees assume, so the
+  suite runs against what we tell operators to deploy.
+- **Not yet decided, moved to PLAN** — ioredis 6.0 shipped, so the `^5.4.0` peer
+  range needs a look before publish; and whether `@standard-schema/spec` becomes
+  a real dependency or gets inlined (it is types-only, and a dependency-free core
+  is a selling point). PLAN's own M1 question — the idle health-check PING — was
+  left where it belongs, in M3, since it is a `connection.ts` call.

@@ -1,0 +1,153 @@
+# DECISIONS
+
+Settled calls, with the reasoning. Append; don't rewrite history. Anything still
+open lives in [plan-features/PLAN.md](../plan-features/PLAN.md), not here.
+
+---
+
+### 1. A TypeScript library, not a second runtime — 2026-08-01
+
+people-pro's M10 (notifications) needs a queue. The two options were running a
+queue worker in another language alongside it, or building one in TypeScript.
+
+TypeScript, for two reasons. people-pro stays single-language — no second
+runtime, toolchain, or container in the dev loop and on the demo box. And a
+library built here is personal work that can be published and evolved freely.
+
+### 2. `ioredis`, not `node-redis` — 2026-08-01
+
+`ioredis`'s `defineCommand` registers a Lua script as a first-class command with
+EVALSHA and an EVAL fallback on NOSCRIPT — exactly the primitive the atomic
+reclaim and redrive scripts need. Its replies come back as flat arrays, the same
+shape the Lua returns, so the reclaimer reads what Redis actually sent instead of
+a re-shaped object. That matters when the code being written is subtle
+correctness code.
+
+`node-redis` v5 has better types and typed RESP3 replies, but its reply objects
+add a translation layer exactly where we least want invention.
+
+Consequence to live with: `ioredis` is single-socket, so per-loop connections are
+mandatory, not an optimisation — see [DESIGN](DESIGN.md#1-one-connection-per-blocking-loop).
+
+### 3. `ioredis` is a peer dependency, and an existing client can be passed in — 2026-08-01
+
+Most consumers of this package already have an `ioredis` client. Making it a peer
+avoids a duplicated copy and version skew, and lets `new DonkeyQ({ redis })`
+accept a pre-configured client (TLS, sentinel, whatever the app already solved).
+
+When a client is passed in, donkeyq still `duplicate()`s it for each blocking
+loop — the head-of-line rule is not negotiable — and it does **not** close a
+client it did not create.
+
+### 4. All durations are milliseconds, and every option name says so — 2026-08-01
+
+Mixing units across a queue's options is a live footgun: `dedupeTtl` must exceed
+the whole retry window, and if one is expressed in seconds and the other in
+milliseconds the user is doing unit arithmetic to reason about the one setting
+the docs warn hardest about.
+
+Every duration is ms and every name ends in `Ms`: `retryOnIdleMs`,
+`reclaimIntervalMs`, `dedupeTtlMs`, `drainTimeoutMs`, `backoffMaxMs`, `blockMs`.
+
+Options are camelCase throughout.
+
+### 5. No decorator API — 2026-08-01
+
+TS decorators are still awkward — config-gated, method-oriented, poorly suited to
+free functions — so the API is a single method: `dq.subscribe(stream, handler, opts)`.
+
+`subscribe` handles both registration and live activation, so there is no
+"you can't subscribe on a started queue" error case to document.
+
+### 6. Handlers are just `(msg, ctx) => void | Promise<void>` — 2026-08-01
+
+No async detection, no partial unwrapping — `await` handles both sync and async
+handlers correctly. `ctx` carries the `AbortSignal` from #7.
+
+### 7. Handlers get an `AbortSignal`; drain cannot force-cancel — 2026-08-01
+
+JavaScript cannot cancel a promise, so a handler that overruns `drainTimeoutMs`
+runs to completion, orphaned, while shutdown proceeds.
+
+Rather than pretend otherwise, `drainTimeoutMs` aborts a signal passed to the
+handler. A cooperative handler stops promptly; one that ignores the signal
+degrades to "keeps running". At-least-once is unaffected either way — the message
+stays in the PEL and is redelivered.
+
+The README must state this plainly. It is the sharpest limitation in the library,
+and a user with a long-running handler needs to know before their first rolling
+deploy — not after.
+
+### 8. Lua stays in `.lua` files, with a codegen step — 2026-08-01
+
+The scripts are the correctness core, so they stay real `.lua` files — reviewable
+on their own terms, with syntax highlighting and clean diffs. Runtime `fs` reads
+are fragile under bundling and dual publish, so a build step generates
+`src/lua.generated.ts` string constants.
+
+The generated file is committed (so a fresh clone typechecks without a build) and
+CI verifies it is in sync with the `.lua` sources.
+
+### 9. Typed bodies via Standard Schema, plus the `dump`/`load` escape hatch — 2026-08-01
+
+`@standard-schema/spec` is types-only, so Zod, Valibot and ArkType all work with
+zero runtime dependency, and people-pro is already on Zod 4.
+
+A `dump`/`load` adapter pair is kept for anything that isn't Standard Schema.
+Poison semantics: a body that fails validation on consume is left unacked for the
+reclaimer to route to the DLQ.
+
+### 10. Vitest on Node — 2026-08-01
+
+The package ships to Node users, so the suite must exercise the runtime it
+targets. This library lives entirely in the territory where Bun and Node differ —
+socket teardown, timers, unhandled rejections, shutdown ordering — so testing
+only on Bun would validate the wrong runtime.
+
+Bun stays the package manager and dev driver (consistent with people-pro's
+"Bun toolchain, Node-compatible code" rule). Integration tests need a real Redis
+and skip when it is unreachable.
+
+### 11. The whole v1 scope ships before publishing — 2026-08-01
+
+Including dedupe, `compact`, redrive/purge, inspection, schemas and the ops CLI.
+The hard design work is done, and a partial queue library is a package nobody
+adopts. Scope is closed there — the web dashboard and scheduled delivery are v2.
+
+### 12. Single package, CLI included — 2026-08-01
+
+npm has no clean way to split optional feature sets across install targets, and
+there is nothing here worth splitting: schemas cost nothing (types-only, #9). The
+CLI ships in the same package behind a `bin` entry, with its argument parsing
+kept to one zero-dependency library so "tiny" survives.
+
+### 13. ESM + CJS dual publish, Node ≥ 20 — 2026-08-01
+
+A queue library gets embedded in whatever the user already has, which in 2026
+still includes plenty of CJS. Dual publish via `tsdown`/`tsup`. Node 20 is the
+floor (`AbortSignal.timeout`, stable `node:test`-era baseline).
+
+### 14. Published to npm as `donkeyq`; repo stays `donkeyq-ts` — 2026-08-01
+
+Verified free on the registry, 2026-08-01. **Confirmed by Rocky the same day.**
+
+The directory and GitHub repo are `donkeyq-ts`, which says at a glance what the
+implementation is. The published package and the import name are `donkeyq`. The
+class stays `DonkeyQ`.
+
+`package.json` was scaffolded by `npm init` and still says `donkeyq-ts` /
+`type: commonjs` / `main: index.js` — all three change in M1.
+
+### 15. donkeyq ships standalone; people-pro is not in scope — 2026-08-01
+
+The work was *motivated* by people-pro's M10 notifications queue, but the goal is
+now a published library on its own terms. No feature is justified by "people-pro
+needs it", and no milestone here is blocked on that repo.
+
+Practically: the target is M9 (publish to npm), and the scope in #11 is the whole
+spec. Wiring donkeyq into people-pro becomes a task in *people-pro's* plan, after
+this ships.
+
+This also means **these docs are the only handoff.** The work happens in a
+different project directory from the one where donkeyq was first discussed, so
+nothing carries over implicitly. Anything load-bearing gets written down here.

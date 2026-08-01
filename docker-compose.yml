@@ -1,0 +1,18 @@
+# A Redis for the integration tests. `bun run redis:up` / `bun run redis:down`.
+#
+# Port 6399 (not 6379) so it never collides with a local dev Redis.
+# AOF on with appendfsync everysec is the durability posture donkeyq's
+# no-loss guarantees assume — the tests should run against what we tell
+# operators to deploy. See DESIGN, "Durability is on the operator".
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: donkeyq-redis
+    ports:
+      - '6399:6379'
+    command: redis-server --appendonly yes --appendfsync everysec
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 5

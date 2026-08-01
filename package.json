@@ -1,0 +1,86 @@
+{
+  "name": "donkeyq",
+  "version": "0.1.0",
+  "description": "A cheap SQS on Redis — at-least-once delivery, retries, exponential backoff, and a dead-letter queue for projects that already run Redis.",
+  "license": "MIT",
+  "author": "Rocky Jaiswal",
+  "keywords": [
+    "redis",
+    "queue",
+    "streams",
+    "sqs",
+    "dlq",
+    "retry",
+    "messaging",
+    "task-queue"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rockyj/donkeyq-ts.git"
+  },
+  "homepage": "https://github.com/rockyj/donkeyq-ts",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "lua": "node scripts/gen-lua.mjs",
+    "lua:check": "node scripts/gen-lua.mjs --check",
+    "build": "bun run lua && tsdown",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "format": "prettier --write \"{src,tests,scripts}/**/*.{ts,mjs,json}\"",
+    "format:check": "prettier --check \"{src,tests,scripts}/**/*.{ts,mjs,json}\"",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:unit": "vitest run tests/unit",
+    "test:integration": "vitest run tests/integration",
+    "cov": "vitest run --coverage",
+    "redis:up": "docker compose up -d",
+    "redis:down": "docker compose down -v",
+    "check": "bun run lua:check && bun run lint && bun run format:check && bun run typecheck && bun run test"
+  },
+  "peerDependencies": {
+    "ioredis": "^5.4.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.25.1",
+    "@standard-schema/spec": "^1.0.0",
+    "@types/node": "^20.14.0",
+    "@vitest/coverage-v8": "^4.0.17",
+    "eslint": "^9.25.1",
+    "globals": "^17.0.0",
+    "ioredis": "^5.4.0",
+    "prettier": "^3.5.3",
+    "tsdown": "^0.15.0",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.31.0",
+    "vitest": "^4.0.17",
+    "zod": "^4.3.0"
+  },
+  "prettier": {
+    "singleQuote": true,
+    "printWidth": 120
+  }
+}
