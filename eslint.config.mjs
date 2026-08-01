@@ -15,6 +15,10 @@ export default defineConfig([
       // on_dlq callbacks, teardown). Empty catches still have to say why.
       'no-empty': ['error', { allowEmptyCatch: false }],
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
+      // `declare namespace` emits nothing at runtime, and it is the shape the
+      // vendored Standard Schema spec uses for its sub-types. Value namespaces
+      // stay banned.
+      '@typescript-eslint/no-namespace': ['error', { allowDeclarations: true }],
     },
   },
 ]);

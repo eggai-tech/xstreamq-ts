@@ -151,3 +151,38 @@ this ships.
 This also means **these docs are the only handoff.** The work happens in a
 different project directory from the one where donkeyq was first discussed, so
 nothing carries over implicitly. Anything load-bearing gets written down here.
+
+### 16. Result at the seams; plain sequential code inside the loops — 2026-08-01
+
+**Confirmed by Rocky.** Fallible functions return `Result<T, E>` (`src/result.ts`)
+and orchestration composes them with `pipe` / `pipeAsync`, which short-circuit on
+the first error. That covers `envelope.ts`, `schema.ts`, `client.ts` and the ops
+surface.
+
+`consumer.ts` and `reclaimer.ts` are the exception. In those two files the
+control flow *is* the correctness argument — which awaits may fail, what is
+acked, what is deliberately left un-acked — and threading it through a pipeline
+hides the one thing a reader has to check. They stay plain sequential code.
+
+The split is along a real line: seams describe *what*, loops describe *when*.
+
+### 17. The Standard Schema interface is vendored, not depended on — 2026-08-01
+
+**Confirmed by Rocky.** The ~40-line spec interface lives in `src/schema.ts`. The
+spec is types-only and explicitly permits copying, so vendoring keeps
+"zero runtime dependencies" literally true — part of the pitch — and the shape is
+frozen by the spec, so there is nothing to drift towards.
+
+`@standard-schema/spec` stays a devDependency only if a test ever needs to prove
+assignability against the real thing; nothing ships referencing it.
+
+### 18. Nothing in a public module may be exported as `then` — 2026-08-01
+
+A module that exports `then` makes its own namespace object a thenable, so
+`await import('donkeyq')` invokes it as `then(resolve, reject)` and the import
+**never settles**. Found the hard way in M2: the Result helper was called `then`,
+and every importer — including the test runner — hung with no error.
+
+It is renamed `andThen`, and `tests/unit/result.test.ts` asserts that each public
+module resolves when awaited. The failure mode is a silent hang with no stack, so
+it is worth a permanent test rather than a comment.

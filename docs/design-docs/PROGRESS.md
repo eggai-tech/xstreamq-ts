@@ -69,3 +69,39 @@ flavours, and CI runs the same gate on Node 20/22/24 against a real Redis.
   a real dependency or gets inlined (it is types-only, and a dependency-free core
   is a selling point). PLAN's own M1 question — the idle health-check PING — was
   left where it belongs, in M3, since it is a `connection.ts` call.
+
+### 2026-08-01 — M2: envelope, keys, errors, schema
+
+The pure base, no Redis. 86 tests, all green.
+
+- **`result.ts`** — `Result<T, E>` plus `andThen` / `map` / `mapErr` / `attempt`
+  and the short-circuiting `pipe` / `pipeAsync` (DECISIONS #16). New
+  infrastructure, not a port of anything: seams return Results, the two
+  background loops will stay plain sequential code.
+- **`errors.ts`** — `DonkeyQError` and, under it, `EncodeError`, `DecodeError`,
+  `ValidationError` (carrying its issues), `UnredrivableError`.
+- **`keys.ts`** — the hash-tagged names. The test that matters asserts every key
+  one subscription touches shares one tag, since the atomic script may only span
+  one slot.
+- **`envelope.ts`** — `encode` / `decode` / `decodeLenient` and `Message`.
+  `dedupId` is computed at decode time rather than being a getter, so `Message`
+  stays a plain interface. The open-contract defaults are tested explicitly
+  (missing / empty / non-numeric / fractional `rc` → 0, never poison), because
+  that is where the codec and the Lua have to agree.
+- **`schema.ts`** — the Standard Schema interface vendored (DECISIONS #17), the
+  `dump`/`load` seam, and `resolveSchema`. Both hooks are `Awaitable`, so an
+  async validator needs no special casing. Verified against real Zod 4, including
+  an async refinement.
+
+**Two decisions taken during the work, now in DECISIONS:** the Result split
+(#16), the vendored spec (#17), and — found the hard way — **#18: never export
+`then` from a public module.** The Result helper was originally called `then`,
+which made every module that re-exported it a thenable; `await import(...)` then
+called it as `then(resolve, reject)` and never settled. The whole test suite hung
+with no error message and no stack. Renamed to `andThen`, with a test that awaits
+each public module so it cannot come back.
+
+**New API surface not in the original design:** `EncodeError` and an `encode`
+that returns a Result. `JSON.stringify` throws on a circular structure and
+silently returns `undefined` for `undefined` — both would otherwise put a
+non-string into a stream field at publish time.

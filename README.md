@@ -1,6 +1,6 @@
 # donkeyq
 
-**A cheap SQS on Redis.** At-least-once delivery, a visibility timeout, retries with exponential backoff, and a dead-letter queue — built on Redis Streams consumer groups. For projects that already run Redis and don't want to operate a heavier SQS, Kafka, or RabbitMQ setup.
+**A cheap SQS on Redis.** At-least-once delivery, a visibility timeout, retries with exponential backoff, and a dead-letter queue — built on Redis Streams consumer groups. For projects that already run Redis and don't want to operate a heavy SQS, Kafka, or RabbitMQ setup to have a simple queue.
 
 > **Status: pre-release, under construction.** The design is settled and the
 > toolchain is in place; the library itself is being built milestone by milestone
@@ -9,9 +9,9 @@
 
 ## Why
 
-If you already run Redis, a queue is four Redis primitives and one background loop away — a stream, a consumer group, the pending-entries list, and `XACK`. donkeyq owns that path and the reliability semantics around it so you don't have to stand up another piece of infrastructure.
+If you already run Redis, a "queue" is four Redis primitives and one background loop away — a stream, a consumer group, the pending-entries list, and `XACK`. donkeyq owns that path and the reliability semantics around it so you don't have to stand up another piece of infrastructure.
 
-It is aimed at a few thousand messages a day up to a few hundred a second on a single Redis. Past that, buy a real broker.
+It is aimed at a few thousand messages a day up to a few hundred a second on a single Redis instance. Past that, buy a real broker.
 
 ## Install
 

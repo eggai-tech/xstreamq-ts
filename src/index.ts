@@ -22,4 +22,8 @@
  * ```
  */
 
+export { DecodeError, DonkeyQError, EncodeError, UnredrivableError, ValidationError } from './errors.js';
+export type { Message } from './envelope.js';
+export type { Schema, SchemaSpec, StandardSchemaV1 } from './schema.js';
+
 export const version = '0.1.0';
