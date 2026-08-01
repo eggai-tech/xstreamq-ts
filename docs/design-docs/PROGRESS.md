@@ -105,3 +105,45 @@ each public module so it cannot come back.
 that returns a Result. `JSON.stringify` throws on a circular structure and
 silently returns `undefined` for `undefined` — both would otherwise put a
 non-string into a stream field at publish time.
+
+### 2026-08-01 — M3: connection, client skeleton, publish
+
+First code that talks to Redis. 130 tests green, 22 of them integration.
+
+- **`connection.ts`** — the single factory. `keepAlive: 30_000` on every TCP
+  client and nothing on a unix socket (no TCP connection to probe). No
+  `commandTimeout` by default, and a warning when a caller sets one at or below a
+  blocking read. `registerScripts` wires both `.lua` files up with
+  `defineCommand`, which gives EVALSHA with an EVAL fallback on NOSCRIPT.
+- **`replies.ts`** — the H4 helpers in one module: `pairsToObject`,
+  `fieldsToObject`, `toEntries` (null-safe, because `XREADGROUP` returns `null`
+  on block timeout where an empty list is the easy assumption), and `compareIds`
+  for the numeric `(ms, seq)` ordering.
+- **`client.ts`** — `DonkeyQ` with `start` / `stop` / `publish` / `streamLength`
+  / `peek`. `publish` composes its two fallible steps (validate, encode) with
+  `pipeAsync`. Consumers, subscriptions and the registry write are M4/M6.
+- **`logger.ts`** — four levels, silent by default, with a `consoleLogger` for
+  when you want output.
+
+**The public API throws; the inside works in Results.** A public method rejects
+with a `DonkeyQError` rather than returning a Result, because that is what
+`await` in a user's code expects. This is DECISIONS #16's boundary — the Result
+plumbing stops at the class surface.
+
+**Both open questions settled, now DECISIONS #19 and #20.**
+
+- **ioredis 5 *and* 6** (#19). Decided by running the whole gate against each:
+  green on both. ioredis 6 defaults `replyMapping: 'legacy'` — the same
+  flat-array shape everything is written against — so the peer range is
+  `^5.4.0 || ^6.0.0`, dev tracks 6, and a dedicated CI job pins 5. The only
+  incompatibility was ioredis 6's constructor typing versus
+  `exactOptionalPropertyTypes`, handled in one place in `connection.ts`.
+- **No idle PING** (#20). The argument that settled it: a consumer's connection
+  is parked in `XREADGROUP … BLOCK`, so a PING on that socket queues *behind* the
+  blocking read and cannot probe anything the read is not already waiting on.
+  Keepalive plus `retryStrategy` plus `healthy()` covers the intent.
+
+**One test I got wrong first.** `maxlen` is `MAXLEN ~`, which only trims at radix
+node boundaries — 20 entries with a cap of 5 legitimately stays at 20. Both
+behaviours are now asserted, since it is the kind of thing a user reports as a
+bug.

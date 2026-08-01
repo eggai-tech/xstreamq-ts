@@ -186,3 +186,42 @@ and every importer — including the test runner — hung with no error.
 It is renamed `andThen`, and `tests/unit/result.test.ts` asserts that each public
 module resolves when awaited. The failure mode is a silent hang with no stack, so
 it is worth a permanent test rather than a comment.
+
+### 19. Support ioredis 5 **and** 6 — 2026-08-01
+
+Peer range `^5.4.0 || ^6.0.0`; dev and the default CI matrix run 6 (it is
+`latest`, and its `engines` floor is Node 20, the same as ours), with a dedicated
+CI job pinning 5.
+
+Settled empirically rather than from the changelog: the whole check gate — lint,
+types, and the full suite against a real Redis — is green on both. The one thing
+that mattered is that **ioredis 6 defaults `replyMapping: 'legacy'`**, the same
+flat-array reply shape the reclaimer and codec are written against. That default
+changing is the real risk, so the compat job exists to catch it, and the
+integration test asserting the raw `['b', …, 'rc', …]` field array is what would
+fail.
+
+The only incompatibility was typing: ioredis 6's constructor overloads declare
+several options as non-`undefined` while `RedisOptions` declares them optional,
+which `exactOptionalPropertyTypes` rejects. `connection.ts` names the one
+constructor signature donkeyq uses and asserts it there, in one place.
+
+### 20. No idle health-check PING — 2026-08-01
+
+TCP keepalive plus ioredis's auto-reconnect covers the intent, and an explicit
+idle-PING loop would not work where it is most wanted.
+
+A consumer's connection is parked in `XREADGROUP … BLOCK` almost all of the time.
+A PING issued on that connection queues *behind* the blocking read on the same
+socket, so it cannot probe anything the read is not already waiting on — the
+health check would only ever confirm what the read is about to discover. On the
+main connection, a PING would work but adds nothing beyond keepalive.
+
+So: `keepAlive: 30_000` on every TCP client (from the one factory, so it cannot
+be bypassed), reconnection left to ioredis's `retryStrategy`, and `healthy()` as
+the explicit liveness probe for readiness checks. The difference from a pooled
+client that PINGs before a command is documented rather than emulated.
+
+`commandTimeout` stays unset by default and is warned about when a caller sets it
+at or below a blocking read's duration — that combination makes a *healthy* idle
+queue error on every read, which looks exactly like an outage.

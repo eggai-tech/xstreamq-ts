@@ -22,8 +22,13 @@
  * ```
  */
 
+export { DonkeyQ, DEFAULT_URL } from './client.js';
+export type { DonkeyQOptions, PublishOptions } from './client.js';
 export { DecodeError, DonkeyQError, EncodeError, UnredrivableError, ValidationError } from './errors.js';
+export type { ValidationIssue } from './errors.js';
 export type { Message } from './envelope.js';
+export { consoleLogger, silentLogger } from './logger.js';
+export type { Logger, LogFields } from './logger.js';
 export type { Schema, SchemaSpec, StandardSchemaV1 } from './schema.js';
 
 export const version = '0.1.0';

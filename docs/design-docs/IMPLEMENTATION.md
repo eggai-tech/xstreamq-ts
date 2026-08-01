@@ -93,12 +93,17 @@ non-resilient connection. That structural guarantee is the point of
   The per-probe interval and count are **not** exposed and fall back to OS
   defaults. Accept it and document the difference: detection is on the order of a
   minute, versus the ~2h OS default with keepalive off.
-- ioredis has no `health_check_interval`. `enableReadyCheck` plus auto-reconnect
-  with `retryStrategy` covers the intent differently. Whether an explicit
-  idle-PING loop is worth adding is an open question for M3 (see PLAN).
+- ioredis has no `health_check_interval`, and donkeyq deliberately does not add
+  one (DECISIONS #20): a consumer's connection is parked in `XREADGROUP … BLOCK`,
+  so a PING on that socket would queue *behind* the blocking read and could not
+  probe anything the read is not already waiting on. `retryStrategy` plus
+  keepalive plus `healthy()` covers the intent.
 - The `unix://` special-case applies: no TCP keepalive on a unix socket.
 - **A command timeout at or below `blockMs` makes a healthy idle queue error on
-  every read.** If the option is exposed, validate it.
+  every read.** `createClient` warns when one is set that low.
+- Both ioredis majors are supported (DECISIONS #19). ioredis 6 defaults
+  `replyMapping: 'legacy'` — the flat-array shape H4 assumes. If that ever
+  changes, every reply helper below is wrong, so the compat CI job matters.
 
 ### H7. Three things in `reclaim.lua` look like bugs and are not
 
