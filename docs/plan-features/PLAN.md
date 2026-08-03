@@ -14,6 +14,12 @@ Everything but packaging is now built: publish, consume, retry with backoff,
 dead-letter, inspect, compact, redrive, purge, health-check, dedupe, and
 `donkeyq` on the command line.
 
+A **pre-publish review of M1–M8** then closed two API gaps and seven untested
+invariants — 347 tests, and schema types now actually flow into handlers and
+`publish` (DECISIONS #34). Doing it before M9 was the point: the signatures are
+locked by semver the moment 0.1.0 is on npm. See
+[PROGRESS](../design-docs/PROGRESS.md).
+
 **Goal: publish `donkeyq` to npm (M9).** people-pro is explicitly out of scope —
 see [DECISIONS #15](../design-docs/DECISIONS.md#15-donkeyq-ships-standalone-people-pro-is-not-in-scope--2026-08-01).
 Next up: M8.

@@ -370,3 +370,51 @@ the one key no test cleaned up. Now cleared once in a vitest `globalSetup`
 teardown — a whole-run concern rather than five `afterAll`s. Nothing about the
 suite's outcomes changed; it was going to make the first `ls` assertion someone
 wrote flaky, and it made the CLI look broken when it was not.
+
+### 2026-08-03 — Pre-publish review: typed bodies, and the untested invariants
+
+A full review of M1–M8 before M9 locks the API under semver. 347 tests green.
+Two API fixes and seven behaviours that were documented but never tested.
+
+**Typed bodies did not type** (DECISIONS #34). The headline feature's runtime
+half worked from M2; the type half never did. `subscribe` handed back
+`Message<unknown>` however precise the validator was, and `publish` accepted a
+body its schema would reject. The README's own example was a compile error for
+six milestones. `subscribe` and `publish` are now overloaded on the schema, with
+`InferBody` / `InferPublishBody` inferring through the spec's own helpers —
+types-only, no runtime change, and exactly the kind of thing that stops being
+free the moment 0.1.0 is on npm.
+
+**`Handler` now returns `void | Promise<unknown>`** (#35, amending #6). Found by
+putting the README's examples on the build path: `async (msg) => doTheThing(msg.body)`
+did not compile, because TypeScript's value-for-`void` rule does not reach inside
+a `Promise`. Widening only accepts more, so nothing breaks.
+
+**Type-level tests, run by the existing `typecheck` step.** `tests/types/*.ts`
+assert inference by assignment and assert the failures with `@ts-expect-error`,
+which fails the build if an error stops happening. `readme-examples.ts` compiles
+the README's snippets, so the docs cannot promise an API that does not exist —
+which is precisely how the typed-bodies gap survived.
+
+**Seven documented behaviours that had no test.** Coverage was 91.8% overall but
+the holes sat on the things the docs call load-bearing:
+
+- retry tuning without `retryOnIdleMs` throwing (#23, "the sharpest default in
+  the library") — and every bound alongside it
+- `healthy()` reporting an unreachable Redis — a readiness probe was only ever
+  tested returning true
+- the registry write swallowing Redis errors *only*, and propagating a
+  programmer error (H10)
+- the reclaimer's NOGROUP recovery, including the recovery itself failing
+- the `'gone'` outcome — the only path in the library that loses a message
+- `#readEntry`'s best-effort fallback
+- one bad entry not aborting a scan (a DESIGN invariant)
+
+client.ts went 90 → 97% (branches 89 → 98), reclaimer.ts 84 → 93.
+
+**One of the new tests passed for the wrong reason first.** Three reclaimer
+recovery tests were driving a `Reclaimer` with no config registered — `start()`
+iterates the configs, so nothing ran and the BUSYGROUP test asserted an empty
+error list against a loop that never existed. `runBriefly` now asserts
+`loopCount > 0` before waiting, so a forgotten `add` fails loudly instead of
+passing vacuously.

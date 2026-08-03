@@ -215,6 +215,21 @@ carry far more signal than others:
 Integration tests need a real Redis and skip when unreachable
 (`DONKEYQ_TEST_REDIS_URL`, default `redis://localhost:6399`).
 
+**`tests/types/` are type-level tests, run by `tsc`, not by vitest.** They assert
+inference by assignment and assert the failures with `@ts-expect-error`, which
+fails the build if an error stops happening. `readme-examples.ts` compiles the
+README's snippets — the typed-bodies gap survived six milestones precisely
+because a README is not on the build path.
+
+**Two traps this suite has already fallen into**, both of which make a test pass
+for the wrong reason:
+
+- A fake for a blocking read must actually idle. One that returns instantly turns
+  the consume loop into a busy spin that allocates until the process dies.
+- A `Reclaimer` with no config registered runs nothing, because `start()`
+  iterates the configs. Assert `loopCount > 0` before waiting on a loop, or a
+  forgotten `add` passes vacuously.
+
 Worth having beyond the obvious: **two donkeyq processes against one Redis**,
 competing on the same group. The single-socket topology (H1) is what makes
 multi-connection behaviour under load worth proving.

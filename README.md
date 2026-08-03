@@ -30,7 +30,7 @@ import { DonkeyQ } from 'donkeyq';
 
 const dq = new DonkeyQ({ url: 'redis://localhost:6379' });
 
-dq.subscribe(
+await dq.subscribe(
   'orders',
   async (msg) => {
     await processOrder(msg.body);
@@ -116,11 +116,17 @@ import { z } from 'zod';
 
 const Order = z.object({ id: z.number(), total: z.number() });
 
-dq.subscribe('orders', async (msg) => msg.body.id, {
-  group: 'order-service',
-  schema: Order, // msg.body is typed and validated
-});
+dq.subscribe(
+  'orders',
+  async (msg) => msg.body.total, // inferred as number
+  { group: 'order-service', schema: Order },
+);
+
+await dq.publish('orders', { id: 1, total: 42 }, { schema: Order });
+await dq.publish('orders', { id: 1 }, { schema: Order }); // ✗ compile error
 ```
+
+The type is inferred **from the schema**, so the handler's `msg.body` and the body `publish` accepts cannot drift from the validator. There is nothing to annotate by hand.
 
 A body that fails validation on consume is treated as **poison**: it is left un-acked so the reclaimer routes it to the DLQ, rather than crash-looping your handler. For anything that isn't Standard Schema, pass a `dump`/`load` pair.
 
@@ -133,28 +139,37 @@ For a shortcut, opt into built-in dedupe with `dedupeTtlMs`, which records a mar
 ## Inspecting and operating a queue
 
 ```ts
-await dq.streamLength('orders'); // depth
-await dq.peek('orders', 10); // read without consuming
-await dq.pending('orders', 'order-service'); // in-flight count
+await dq.depth('orders', 'order-service'); // stream, retry and DLQ sizes at once
+await dq.pending('orders', 'order-service'); // in-flight, and which consumer holds it
 await dq.lag('orders', 'order-service'); // undelivered backlog (Redis ≥ 7)
+await dq.peek('orders', { count: 10 }); // read without consuming
+
 await dq.dlqMessages('orders', 'order-service'); // triage the DLQ
-await dq.redriveDlq('orders', 'order-service'); // put them back
-await dq.purgeDlq('orders', 'order-service'); // give up on them
-await dq.compact('orders'); // trim what every group has consumed
-await dq.healthy(); // are the background loops alive?
+await dq.redrive('orders', 'order-service', id); // put one back
+await dq.redriveAll('orders', 'order-service'); // put them all back
+await dq.purge('orders', 'order-service', id); // give up on one
+await dq.purgeAll('orders', 'order-service'); // give up on all of them
+
+await dq.compact('orders'); // trim what every group has finished with
+await dq.registered(); // every (stream, group) donkeyq knows
+await dq.healthy(); // is the connection up and are the loops alive?
 ```
 
-Only `purge` ever deletes a dead letter. A dead letter that cannot be republished is left in place and reported, never quietly dropped.
+Only `purge` ever deletes a dead letter. A dead letter that cannot be republished is left in place and reported, never quietly dropped — `redriveAll` returns it under `unredrivable`.
 
-The same operations are available from the CLI:
+The same operations are available from the CLI, which ships in the same package:
 
 ```sh
-donkeyq depth orders
+donkeyq depth orders order-service
 donkeyq peek orders --count 10
-donkeyq dlq ls orders --group order-service
-donkeyq dlq redrive orders --group order-service
+donkeyq dlq ls orders order-service
+donkeyq dlq redrive orders order-service
+donkeyq dlq purge orders order-service --yes   # asks first without --yes
 donkeyq compact orders --json
+donkeyq health                                  # exits 1 when unhealthy
 ```
+
+Point it at a server with `--url` or `$DONKEYQ_URL`. `--json` puts machine-readable output on stdout and keeps warnings on stderr.
 
 ## Operating Redis
 

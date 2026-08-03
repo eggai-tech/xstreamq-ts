@@ -64,6 +64,10 @@ free functions — so the API is a single method: `dq.subscribe(stream, handler,
 No async detection, no partial unwrapping — `await` handles both sync and async
 handlers correctly. `ctx` carries the `AbortSignal` from #7.
 
+> **Amended by #35 (2026-08-03):** the return type is `void | Promise<unknown>`.
+> The value is still ignored; `Promise<void>` merely rejected the idiomatic
+> `async (msg) => doTheThing(msg.body)`.
+
 ### 7. Handlers get an `AbortSignal`; drain cannot force-cancel — 2026-08-01
 
 JavaScript cannot cancel a promise, so a handler that overruns `drainTimeoutMs`
@@ -445,3 +449,55 @@ named in the output rather than being reported as done.
 **Warnings go to stderr.** The library's logger is wired to stderr at warn and
 error, so `--json` output on stdout stays parseable no matter what the library
 has to say while a command runs.
+
+### 34. Schema types flow into the handler and into publish — 2026-08-03
+
+**Confirmed by Rocky.** Found in the pre-publish review, and it is the reason to
+do a review before publishing rather than after.
+
+"Typed bodies via Standard Schema" is in DESIGN §5, DECISIONS #9 and the README.
+The *runtime* half worked from M2. The *type* half did not: `SubscribeOptions.schema`
+was `SchemaSpec<unknown>`, so `subscribe` handed back `Message<unknown>` however
+precise the validator was. A user had to annotate `subscribe<Order>(…)` by hand,
+with nothing checking the annotation against the schema — and `publish` accepted
+a body the schema would reject at run time. The README's own example,
+`msg.body.id` under `schema: Order`, was a compile error for the whole of M2–M8.
+
+`subscribe` and `publish` are now overloaded on the schema, with `InferBody` /
+`InferPublishBody` in `schema.ts` doing the inference through the spec's own
+`InferOutput` / `InferInput`. Two overloads each: one where a schema is present
+and drives the type, one where it is absent and the caller may still name the
+type themselves.
+
+Input and output are inferred separately on purpose. A validator may transform —
+defaults, coercion — so what `publish` accepts is not what a handler receives.
+
+**Types-only; no runtime change.** Which is exactly why it had to happen before
+0.1.0: nothing about the behaviour moves, but the signatures are locked by semver
+the moment the package is published.
+
+Two things fell out of it. `schema` on both option types is now explicitly
+`SchemaSpec | undefined`, because `exactOptionalPropertyTypes` otherwise rejects
+`{ ...base, schema: maybeUndefined }` — how a conditionally-set option actually
+gets written. And the guard is a **type-level test**: `tests/types/*.ts` assert
+inference by assignment and assert the failures with `@ts-expect-error`, which
+fails the build if the error stops happening. `bun run typecheck` runs them; no
+new tooling.
+
+### 35. A handler's return value is ignored, and the type says so — 2026-08-03
+
+`Handler` returns `void | Promise<unknown>`, not `void | Promise<void>` as
+DECISIONS #6 first had it.
+
+TypeScript lets a value-returning function stand in for a `void`-returning one,
+but that rule does not reach inside a `Promise`. So `Promise<void>` rejected the
+most natural way to write an async handler — `async (msg) => doTheThing(msg.body)` —
+and forced a braced body whose only job is to discard a value nothing looks at.
+
+Found by compiling the README's examples, which is now something the build does
+(`tests/types/readme-examples.ts`). The snippet was idiomatic and correct-looking
+and did not compile.
+
+Widening only ever accepts more, so it breaks nothing. The semantics are
+unchanged: the value is ignored, and **throwing** remains the only way a handler
+reports failure.

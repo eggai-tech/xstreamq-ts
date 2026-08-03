@@ -11,7 +11,7 @@
  *
  * const dq = new DonkeyQ({ url: 'redis://localhost:6379' });
  *
- * dq.subscribe('orders', async (msg) => process(msg.body), {
+ * await dq.subscribe('orders', async (msg) => process(msg.body), {
  *   group: 'order-service',
  *   retryOnIdleMs: 30_000,
  *   maxRetries: 5,

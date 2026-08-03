@@ -31,13 +31,16 @@ describe.skipIf(!available)('the reclaimer', () => {
     return name;
   };
 
-  /** A reclaimer driven by hand, so a scan happens exactly when the test says. */
-  const reclaimerFor = async (): Promise<Reclaimer> => {
+  /** A connected client, tracked for teardown. */
+  const freshClient = async (): Promise<Redis> => {
     const client = testClient();
     await client.connect();
     clients.push(client);
-    return new Reclaimer(client, silentLogger);
+    return client;
   };
+
+  /** A reclaimer driven by hand, so a scan happens exactly when the test says. */
+  const reclaimerFor = async (): Promise<Reclaimer> => new Reclaimer(await freshClient(), silentLogger);
 
   const configFor = (name: string, overrides: Partial<ReclaimerConfig> = {}): ReclaimerConfig => ({
     stream: keys.streamKey(name),
@@ -251,6 +254,43 @@ describe.skipIf(!available)('the reclaimer', () => {
       expect(outcomes[0]?.action).toBe('poison_dlq');
       expect(await entriesOf(keys.dlqKey(name, 'svc'))).toHaveLength(1);
       expect(await pendingCount(client, key, 'svc')).toBe(0);
+    });
+
+    /**
+     * The only path in donkeyq that loses a message, so it gets a test that says
+     * so out loud.
+     *
+     * An entry trimmed out of the stream while still pending leaves a dangling
+     * PEL reference pointing at nothing. The reclaimer cannot redeliver what is
+     * gone, so it clears the reference and logs loudly — the alternative is a PEL
+     * entry that is retried forever and never resolves.
+     *
+     * It only happens when an operator has capped a stream below its own
+     * in-flight backlog, which is exactly why `retryMaxLen` defaults to no trim.
+     */
+    it('clears the PEL and reports loss for an entry trimmed while pending', async () => {
+      const name = stream('gone');
+      const client = await inspect();
+      const key = keys.streamKey(name);
+      const id = await stuckEntry(name);
+
+      // What a MAXLEN cap would have done to an entry still in flight.
+      await client.xdel(key, id);
+
+      const warnings: string[] = [];
+      const reclaimer = new Reclaimer(await freshClient(), {
+        ...silentLogger,
+        warn: (message) => void warnings.push(message),
+      });
+      const outcomes = await reclaimer.reclaimOnce(configFor(name));
+
+      expect(outcomes).toEqual([{ action: 'gone', id, retryCount: 0 }]);
+      // The dangling reference is cleared, or it would be retried forever.
+      expect(await pendingCount(client, key, 'svc')).toBe(0);
+      expect(warnings.join(' ')).toMatch(/LOST/);
+      // Nothing was invented in its place.
+      expect(await entriesOf(keys.retryKey(name, 'svc'))).toHaveLength(0);
+      expect(await entriesOf(keys.dlqKey(name, 'svc'))).toHaveLength(0);
     });
 
     it('drops a bodyless entry loudly when there is no DLQ', async () => {

@@ -114,9 +114,15 @@ describe.skipIf(!available)('DonkeyQ against a real Redis', () => {
 
     // Failing here, at the call site, is the whole point: an invalid body that
     // reaches the stream becomes a poison message a consumer has to DLQ.
+    //
+    // The `@ts-expect-error` is the assertion, not a workaround: with a schema,
+    // publish now rejects this body at compile time too, and if that ever stops
+    // being true the directive itself fails the build. The runtime check still
+    // has to hold for callers who reach it from untyped JavaScript.
     it('rejects an invalid body before anything is written', async () => {
       const name = stream('schema-bad');
 
+      // @ts-expect-error — { id: string } is not what Order accepts
       await expect(dq.publish(name, { id: 'nope' }, { schema: Order })).rejects.toBeInstanceOf(ValidationError);
       expect(await dq.streamLength(name)).toBe(0);
     });

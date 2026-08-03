@@ -35,7 +35,7 @@ import {
   type ReclaimerConfig,
 } from './reclaimer.js';
 import { isErr, ok, pipeAsync, type Result } from './result.js';
-import { resolveSchema, type Schema, type SchemaSpec } from './schema.js';
+import { resolveSchema, type InferBody, type InferPublishBody, type Schema, type SchemaSpec } from './schema.js';
 
 export const DEFAULT_URL = 'redis://localhost:6379';
 
@@ -92,8 +92,15 @@ export interface PublishOptions {
    * Validate and serialise the body before it goes on the wire. Invalid input
    * fails here, at the call site, instead of becoming a poison message that a
    * consumer has to route to the DLQ.
+   *
+   * Passing one also **types** `body`: the compiler checks it against the schema
+   * before the validator ever runs.
+   *
+   * Explicitly `| undefined` because `exactOptionalPropertyTypes` otherwise
+   * rejects `{ ...base, schema: maybeUndefined }`, which is how options objects
+   * actually get built.
    */
-  schema?: SchemaSpec;
+  schema?: SchemaSpec | undefined;
 }
 
 export interface SubscribeOptions {
@@ -111,8 +118,13 @@ export interface SubscribeOptions {
   blockMs?: number;
   /** Entries per read. */
   count?: number;
-  /** Validate bodies on the way in; a body that fails is poison, not a crash. */
-  schema?: SchemaSpec;
+  /**
+   * Validate bodies on the way in; a body that fails is poison, not a crash.
+   *
+   * Passing one also **types** the handler's `msg.body`, inferred from the
+   * schema itself, so the annotation cannot drift from the validator.
+   */
+  schema?: SchemaSpec | undefined;
   /**
    * `'$'` (tail, the default) or `'0'` (head).
    *
@@ -393,7 +405,17 @@ export class DonkeyQ {
    * failed": the entry is deliberately left un-acked, so it stays in the PEL and
    * the reclaimer retries it. Handlers must therefore be idempotent.
    */
-  async subscribe<T = unknown>(stream: string, handler: Handler<T>, options: SubscribeOptions): Promise<void> {
+  async subscribe<S extends SchemaSpec>(
+    stream: string,
+    handler: Handler<InferBody<S>>,
+    options: Omit<SubscribeOptions, 'schema'> & { schema: S },
+  ): Promise<void>;
+  async subscribe<T = unknown>(
+    stream: string,
+    handler: Handler<T>,
+    options: Omit<SubscribeOptions, 'schema'> & { schema?: undefined },
+  ): Promise<void>;
+  async subscribe(stream: string, handler: Handler<never>, options: SubscribeOptions): Promise<void> {
     validateSubscribeOptions(options);
     warnOnShortDedupeTtl(options, this.#logger);
 
@@ -598,7 +620,23 @@ export class DonkeyQ {
 
   // -- publish -----------------------------------------------------------
 
-  /** Publish `body` to `stream`, returning the new entry id. */
+  /**
+   * Publish `body` to `stream`, returning the new entry id.
+   *
+   * With a `schema`, `body` is checked against it **at compile time** as well as
+   * validated at run time — so a body the schema would reject is a type error at
+   * the call site rather than a rejected promise in production.
+   */
+  async publish<S extends SchemaSpec>(
+    stream: string,
+    body: InferPublishBody<S>,
+    options: Omit<PublishOptions, 'schema'> & { schema: S },
+  ): Promise<string>;
+  async publish(
+    stream: string,
+    body: unknown,
+    options?: Omit<PublishOptions, 'schema'> & { schema?: undefined },
+  ): Promise<string>;
   async publish(stream: string, body: unknown, options: PublishOptions = {}): Promise<string> {
     const client = this.#require();
     const fields = orThrow(await this.#toFields(body, options));

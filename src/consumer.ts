@@ -51,7 +51,17 @@ export interface HandlerContext {
   readonly signal: AbortSignal;
 }
 
-export type Handler<T = unknown> = (message: Message<T>, ctx: HandlerContext) => void | Promise<void>;
+/**
+ * A message handler. Throwing is how you say "this failed".
+ *
+ * The return value is **ignored**, and the type says `Promise<unknown>` rather
+ * than `Promise<void>` so that it can be. TypeScript lets a value-returning
+ * function stand in for a `void`-returning one, but that rule does not reach
+ * inside a `Promise` — so a `Promise<void>` return would reject the most natural
+ * way to write an async handler, `async (msg) => doTheThing(msg.body)`, and
+ * force a braced body that exists only to discard a value nothing looks at.
+ */
+export type Handler<T = unknown> = (message: Message<T>, ctx: HandlerContext) => void | Promise<unknown>;
 
 /** How long to wait after a Redis error before trying the loop again. */
 const ERROR_BACKOFF_MS = 500;

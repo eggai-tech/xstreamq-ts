@@ -77,6 +77,33 @@ export interface Schema<T = unknown> {
 /** What a user may pass as `schema`. */
 export type SchemaSpec<T = unknown> = StandardSchemaV1<unknown, T> | Schema<T>;
 
+/**
+ * The body type a schema produces — what a handler receives.
+ *
+ * This is what makes "typed bodies" mean anything at the call site: without it
+ * `subscribe` hands back `Message<unknown>` however precise the validator was,
+ * and the user is left annotating the type by hand with nothing checking that
+ * the annotation and the schema agree.
+ *
+ * A Standard Schema reports its own output type; a `dump`/`load` pair declares
+ * one in `load`. Anything else is `unknown`, which is the honest answer.
+ */
+export type InferBody<S> = S extends StandardSchemaV1
+  ? StandardSchemaV1.InferOutput<S>
+  : S extends Schema<infer T>
+    ? T
+    : unknown;
+
+/**
+ * The value a schema accepts — what `publish` will take.
+ *
+ * Separate from {@link InferBody} because a validator may transform: a schema
+ * with defaults or coercion accepts less than it produces, and publish is on the
+ * *accepting* side. For a `dump`/`load` pair it is `unknown`, since `dump` takes
+ * `unknown` by construction.
+ */
+export type InferPublishBody<S> = S extends StandardSchemaV1 ? StandardSchemaV1.InferInput<S> : unknown;
+
 const isStandardSchema = (spec: object): spec is StandardSchemaV1 =>
   '~standard' in spec &&
   typeof (spec as StandardSchemaV1)['~standard'] === 'object' &&
