@@ -61,6 +61,13 @@ jobs:
       - name: Build
         run: bun run build
 
+      # The suite runs against src/. Everything between there and a consumer's
+      # node_modules — the exports map, the bin entry, the dual ESM/CJS emit, the
+      # code-split chunks, the files list — is only exercised here. On every
+      # supported Node, because that layer is where a version difference shows up.
+      - name: Package smoke test
+        run: bun run smoke
+
   # The peer range spans two ioredis majors, so the older one has to be proven,
   # not assumed. ioredis 6 defaults to the same flat-array reply mapping as 5 —
   # if that ever changes, this job is what catches it.

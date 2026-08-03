@@ -62,7 +62,9 @@
     "cov": "vitest run --coverage",
     "redis:up": "docker compose up -d",
     "redis:down": "docker compose down -v",
-    "check": "bun run lua:check && bun run lint && bun run format:check && bun run typecheck && bun run test"
+    "check": "bun run lua:check && bun run lint && bun run format:check && bun run typecheck && bun run test",
+    "smoke": "node scripts/smoke-package.mjs",
+    "prepublishOnly": "bun run check && bun run build && bun run smoke"
   },
   "peerDependencies": {
     "ioredis": "^5.4.0 || ^6.0.0"

@@ -47,27 +47,30 @@ Redis, and so the two constraints that need genuine invention (H1/H2 in
   [PROGRESS](../design-docs/PROGRESS.md).
 - ~~**M8 — CLI.**~~ Done 2026-08-03, see
   [PROGRESS](../design-docs/PROGRESS.md).
-- **M9 — Publish.** README (with the `AbortSignal` limitation stated plainly),
-  LICENSE, npm publish, GitHub repo. **This is the finish line.**
+- **M9 — Publish.** Packaging is done — LICENSE, README, the tarball smoke test
+  and `prepublishOnly` (see [PROGRESS](../design-docs/PROGRESS.md)). **Two steps
+  left, and both need Rocky:**
+  1. Create the GitHub repo `rockyj/donkeyq-ts` and push. `git remote` is still
+     empty while `repository` and `homepage` already point there.
+  2. `npm publish`. The name is free, and `prepublishOnly` runs check → build →
+     smoke, so a stale `dist/` cannot ship.
 
 M2–M8 is the library and its CLI. M1 and M9 are packaging.
 
 ## Open questions
 
-1. **`dist/bin.js` bundles the whole library a second time.** The tarball carries
-   `dist/index.js` (81kB) and `dist/bin.js` (91kB), and the second is mostly a
-   copy of the first — 315kB unpacked for a library that is really ~80kB.
+None blocking the release. Two things parked, deliberately:
 
-   Everything `cli.ts` imports is already on the public index, so the fix is to
-   have the CLI import the built library rather than re-bundle it. The catch is
-   that a relative external, a self-referencing `donkeyq` import, or a
-   `dist/index.js` marked external each behave differently under dev, test and
-   dual publish, and getting it wrong ships a `bin` that cannot find its own
-   library. Not worth the risk mid-milestone; worth 20 minutes in M9 where
-   packaging is the job. Decide there.
-2. **Do we ship an Agent Skill?** A `skills/donkeyq` teaching an agent to use the
-   library would be a genuine differentiator, but it is a whole second surface to
-   keep in sync with the API. Defer to post-M9, or write it alongside the README?
-3. **Load tests.** Worth a heavy throughput suite, or is the more valuable
-   version here the multi-process competing-consumers test the single-socket
-   topology actually warrants (IMPLEMENTATION, "Test plan")?
+1. **Load tests — parked.** Not release-blocking, and the version worth writing
+   is not a throughput suite: it is the **multi-process competing-consumers**
+   test that the single-socket topology actually warrants
+   (IMPLEMENTATION, "Test plan"). Two donkeyq processes against one Redis on one
+   group, proving no message is delivered twice and none is lost. Pick it up
+   after the release, on real usage.
+2. **Agent Skill — dropped for now.** A `skills/donkeyq` would be a second
+   surface to keep in sync with the API, for no benefit until the API has settled
+   in real use. Revisit only if the library gets traction.
+
+Settled during M9: the CLI no longer re-bundles the library (code splitting, see
+[PROGRESS](../design-docs/PROGRESS.md)), and the version stays **0.1.0** —
+feature-complete, but 0.x while the API settles in real use.

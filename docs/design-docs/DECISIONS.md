@@ -501,3 +501,49 @@ and did not compile.
 Widening only ever accepts more, so it breaks nothing. The semantics are
 unchanged: the value is ignored, and **throwing** remains the only way a handler
 reports failure.
+
+### 36. The CLI shares the library's code, via code splitting — 2026-08-03
+
+**Confirmed by Rocky.** The ESM build carries both entries — `src/index.ts` and
+`src/bin.ts` — in one config, so rolldown emits the code they share as a chunk
+both import.
+
+Built separately, `dist/bin.js` inlined the entire library: the tarball shipped
+81kB of `index.js` plus 91kB of `bin.js` that was mostly the same code again.
+315kB unpacked for a library that is ~80kB. It is now 75kB packed, 242kB
+unpacked, with `bin.js` at 11.6kB.
+
+Splitting rather than making the CLI import the published package: a
+self-referencing `donkeyq` specifier, a relative external, or a `dist/index.js`
+marked external each behave differently across dev, test and dual publish, and
+getting it wrong ships a `bin` that cannot find its own library. The bundler
+already solves this and it needs no change to any source file.
+
+Two consequences worth knowing. **CJS keeps its own config** — the `bin` is ESM
+and nothing `require`s a CLI — and that config is what emits the `.d.cts` the
+`require` branch of `exports` points at; dropping it silently leaves CJS
+consumers with no types. And **`files` must stay `dist`, not a list of entries**:
+chunk names are hashed and appear in no manifest field, so naming files
+individually ships an entry without the chunk it imports.
+
+### 37. `prepublishOnly` gates on a real tarball smoke test — 2026-08-03
+
+`npm publish` ships whatever happens to be in `dist/`, which after any edit is a
+stale build. `prepublishOnly` now runs the full check, a fresh build, and
+`scripts/smoke-package.mjs`.
+
+The smoke test is the part that earns its place. The suite runs against `src/`,
+so everything between there and a consumer's `node_modules` — the `exports` map,
+the `bin` entry, the dual ESM/CJS emit, the code-split chunks, the `files` list —
+was exercised by nothing at all. That layer fails quietly and only on someone
+else's machine.
+
+So it packs, extracts, and uses the result the three ways a consumer can: import
+it, require it, run its executable. Plus the invariants that packaging can break
+without any of those failing — every path the manifest promises exists, `ioredis`
+is imported and never inlined, every chunk an entry imports is in the tarball,
+and the `bin` has a shebang.
+
+Verified by breaking it: dropping `LICENSE`, and reducing `files` to a list of
+entries, each fail the checks that name them. It runs in CI on every supported
+Node, since that layer is exactly where a version difference shows up.

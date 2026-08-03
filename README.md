@@ -2,10 +2,10 @@
 
 **A cheap SQS on Redis.** At-least-once delivery, a visibility timeout, retries with exponential backoff, and a dead-letter queue — built on Redis Streams consumer groups. For projects that already run Redis and don't want to operate a heavy SQS, Kafka, or RabbitMQ setup to have a simple queue.
 
-> **Status: pre-release, under construction.** The design is settled and the
-> toolchain is in place; the library itself is being built milestone by milestone
-> (see [docs/plan-features/PLAN.md](docs/plan-features/PLAN.md)). The API below is
-> the target for v1. Not yet published to npm.
+> **Status: 0.1.0, feature-complete.** Everything documented here is built and
+> tested — publish, consume, retries with backoff, dead-letter queues, atomic
+> redrive, dedupe, inspection and the CLI. The version is 0.x while the API
+> settles in real use; the semantics are the part that will not move.
 
 ## Why
 
@@ -19,9 +19,15 @@ It is aimed at a few thousand messages a day up to a few hundred a second on a s
 npm install donkeyq ioredis
 ```
 
-`ioredis` is a peer dependency — most projects already have one, and donkeyq can reuse the client you have already configured for TLS or sentinel.
+`ioredis` is a peer dependency — most projects already have one, and donkeyq can reuse the client you have already configured for TLS or sentinel. Nothing else: donkeyq has **no runtime dependencies of its own**, CLI included.
 
-Requires **Node ≥ 20** and **Redis ≥ 6.2** (`lag` reporting needs 7.0).
+The ops CLI ships in the same package, so it needs no separate install:
+
+```sh
+npx donkeyq depth orders order-service
+```
+
+Requires **Node ≥ 20** and **Redis ≥ 6.2** (`lag` reporting needs 7.0). Published as ESM and CJS, with types for both.
 
 ## Quick start
 

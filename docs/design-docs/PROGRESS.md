@@ -418,3 +418,37 @@ iterates the configs, so nothing ran and the BUSYGROUP test asserted an empty
 error list against a loop that never existed. `runBriefly` now asserts
 `loopCount > 0` before waiting, so a forgotten `add` fails loudly instead of
 passing vacuously.
+
+### 2026-08-03 — M9 groundwork: packaging
+
+Everything for the release except the publish itself. 347 tests green, and the
+tarball now has its own gate.
+
+- **`LICENSE`** — MIT, which `package.json`, the README and `files` had all been
+  claiming while the file did not exist.
+- **`tsdown.config.ts`** — the ESM build carries both entries so rolldown can
+  code-split what they share (DECISIONS #36). `dist/bin.js` was 91kB of inlined
+  library; it is 11.6kB. **75kB packed, down from 97kB; 242kB unpacked, down
+  from 316kB.**
+- **`scripts/smoke-package.mjs`** + `prepublishOnly` (#37) — pack, extract, and
+  use the result the three ways a consumer can. Wired into CI on every supported
+  Node.
+- **README** — status banner rewritten for a shipped package, the CLI's `npx`
+  usage documented, and the no-runtime-dependencies claim stated where install
+  is.
+
+**The one that would have shipped broken.** Moving the CJS build to its own
+config dropped `dist/index.d.cts` — the file the `require` branch of `exports`
+points at — so every CJS consumer would have resolved types to nothing. The
+build was green, the suite was green, and `npm pack` listed a plausible-looking
+set of files. The smoke test's "every path the manifest promises exists" check is
+there because of it.
+
+**Both open questions closed** (Rocky): the version stays **0.1.0** —
+feature-complete, but 0.x while the API settles in real use — and the Agent Skill
+is dropped for now. Load tests are parked, with a note that the version worth
+writing is the multi-process competing-consumers test, not a throughput suite.
+
+**Left to do:** create the GitHub repo (`git remote` is still empty while
+`repository` and `homepage` already point at it) and `npm publish`. The name is
+still free on the registry, re-checked today.
