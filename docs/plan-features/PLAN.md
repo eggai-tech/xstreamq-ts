@@ -48,12 +48,14 @@ Redis, and so the two constraints that need genuine invention (H1/H2 in
 - ~~**M8 — CLI.**~~ Done 2026-08-03, see
   [PROGRESS](../design-docs/PROGRESS.md).
 - **M9 — Publish.** Packaging is done — LICENSE, README, the tarball smoke test
-  and `prepublishOnly` (see [PROGRESS](../design-docs/PROGRESS.md)). **Two steps
-  left, and both need Rocky:**
-  1. Create the GitHub repo `rockyj/donkeyq-ts` and push. `git remote` is still
-     empty while `repository` and `homepage` already point there.
-  2. `npm publish`. The name is free, and `prepublishOnly` runs check → build →
-     smoke, so a stale `dist/` cannot ship.
+  and `prepublishOnly` (see [PROGRESS](../design-docs/PROGRESS.md)). The GitHub
+  repo exists at `rocky-jaiswal/donkeyq-ts`. **One step left:** `npm publish`.
+  The name is free, and `prepublishOnly` runs check → build → smoke, so a stale
+  `dist/` cannot ship.
+
+  Start Redis first (`bun run redis:up`). The integration tests **skip** when it
+  is unreachable rather than failing, so publishing without it would pass the
+  gate on a fraction of the suite.
 
 M2–M8 is the library and its CLI. M1 and M9 are packaging.
 

@@ -1,7 +1,7 @@
 {
   "name": "donkeyq",
   "version": "0.1.0",
-  "description": "A cheap SQS on Redis — at-least-once delivery, retries, exponential backoff, and a dead-letter queue for projects that already run Redis.",
+  "description": "A cheap SQS on Redis \u2014 at-least-once delivery, retries, exponential backoff, and a dead-letter queue for projects that already run Redis.",
   "license": "MIT",
   "author": "Rocky Jaiswal",
   "keywords": [
@@ -16,9 +16,12 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/rockyj/donkeyq-ts.git"
+    "url": "git+https://github.com/rocky-jaiswal/donkeyq-ts.git"
   },
-  "homepage": "https://github.com/rockyj/donkeyq-ts",
+  "bugs": {
+    "url": "https://github.com/rocky-jaiswal/donkeyq-ts/issues"
+  },
+  "homepage": "https://github.com/rocky-jaiswal/donkeyq-ts",
   "type": "module",
   "bin": {
     "donkeyq": "./dist/bin.js"
