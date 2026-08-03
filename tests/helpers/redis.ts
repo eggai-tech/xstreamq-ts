@@ -52,6 +52,20 @@ export const waitFor = async (
   throw new Error(`waitFor timed out after ${timeoutMs}ms: ${options.label ?? 'condition not met'}`);
 };
 
+/**
+ * Clear the registry set.
+ *
+ * Every other key a test touches gets a unique name and is deleted afterwards.
+ * The registry is the exception: it is a fixed key, every `subscribe` writes to
+ * it, and nothing expires — so without this it accumulates a catalogue of every
+ * subscription every test run has ever made. Harmless to the suite, but it makes
+ * `donkeyq ls` against the dev Redis unreadable, and it would make any future
+ * test that asserts on the whole set flaky.
+ */
+export const clearRegistry = async (client: Redis): Promise<void> => {
+  await client.del('donkeyq:registry');
+};
+
 /** The number of entries delivered to `group` but not yet acked (the PEL size). */
 export const pendingCount = async (client: Redis, key: string, group: string): Promise<number> => {
   const summary = (await client.xpending(key, group)) as [number, string | null, string | null, unknown];

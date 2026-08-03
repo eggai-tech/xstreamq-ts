@@ -328,3 +328,45 @@ six cases.
 Weakening `parse_rc` back to `tonumber` fails all seven of the new integration
 tests, which is the only way to know a regression guard actually guards
 something.
+
+### 2026-08-03 — M8: the CLI
+
+`donkeyq` as an executable. 315 tests green, and the package still has **zero
+runtime dependencies**.
+
+- **`cli.ts`** — `run(argv, io)` returning an exit code: `ls`, `depth`,
+  `pending`, `peek`, `compact`, `health`, and `dlq ls|redrive|purge`, with
+  `--json`, `--url`, `--registry`, `--count`, `--limit` and `--yes`.
+- **`bin.ts`** — the shebang wrapper: real streams, a real prompt,
+  `process.exitCode`.
+- **`version.ts`** — one string, so the CLI can print it without importing the
+  whole public surface, with a test that fails if it drifts from `package.json`.
+- **`package.json` / `tsdown.config.ts`** — the `bin` entry, and a second
+  ESM-only build for it.
+
+**No argument-parsing library after all** (DECISIONS #31). `node:util`'s
+`parseArgs` has been there since 18.3 and the engines floor is Node 20, so the
+one-small-library budget #12 set aside goes unspent. "Zero runtime dependencies"
+now covers the CLI too.
+
+**`run` returns a code and takes its I/O** (#32), which is what makes the
+confirmation prompt testable — a purge that asks before destroying dead letters
+has to be provably askable, and that is hard to assert about a spawned process.
+Three exit codes, and the distinction matters in a script: 0 ok, 1 ran and
+failed, 2 never valid. `health` exits 1 when unhealthy, so a container
+healthcheck can call it directly.
+
+**Only `purge` confirms** (#33). It is the one command that destroys a dead
+letter and there is no undo; `--yes` is the script escape hatch, and a non-TTY
+declines rather than assuming yes. `redrive` does not confirm — it moves messages
+rather than destroying them, and an entry it cannot redrive is left in place and
+named. Library warnings are routed to stderr so `--json` on stdout stays
+parseable.
+
+**A CLI smoke test found test pollution, not a product bug.** Running
+`donkeyq ls` against the dev Redis by hand printed 295 registered pairs: the
+registry is a fixed key with no TTL that every `subscribe` writes to, and it was
+the one key no test cleaned up. Now cleared once in a vitest `globalSetup`
+teardown — a whole-run concern rather than five `afterAll`s. Nothing about the
+suite's outcomes changed; it was going to make the first `ls` assertion someone
+wrote flaky, and it made the CLI look broken when it was not.

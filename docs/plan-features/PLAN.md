@@ -6,11 +6,13 @@ Next steps and open questions **only**. Settled calls go to
 
 ## Where we are
 
-M7 is done — opt-in dedupe — and the `rc` parity fix closes the last correctness
-item from the M1–M5 review. 282 tests green. **M2–M7 is the library proper, and
-it is complete**: publish, consume, retry with backoff, dead-letter, inspect,
-compact, redrive, purge, health-check, dedupe. What is left is the CLI and
-packaging.
+M8 is done — the ops CLI. 315 tests green, and the package still has **zero
+runtime dependencies** (`node:util`'s `parseArgs` covered it, so #12's
+one-small-library budget went unspent).
+
+Everything but packaging is now built: publish, consume, retry with backoff,
+dead-letter, inspect, compact, redrive, purge, health-check, dedupe, and
+`donkeyq` on the command line.
 
 **Goal: publish `donkeyq` to npm (M9).** people-pro is explicitly out of scope —
 see [DECISIONS #15](../design-docs/DECISIONS.md#15-donkeyq-ships-standalone-people-pro-is-not-in-scope--2026-08-01).
@@ -37,18 +39,29 @@ Redis, and so the two constraints that need genuine invention (H1/H2 in
   [PROGRESS](../design-docs/PROGRESS.md).
 - ~~**M7 — Dedupe.**~~ Done 2026-08-03, see
   [PROGRESS](../design-docs/PROGRESS.md).
-- **M8 — CLI.** `depth`, `peek`, `dlq ls|redrive|purge`, `compact`, `--json`,
-  and the `bin` entry in `package.json`.
+- ~~**M8 — CLI.**~~ Done 2026-08-03, see
+  [PROGRESS](../design-docs/PROGRESS.md).
 - **M9 — Publish.** README (with the `AbortSignal` limitation stated plainly),
   LICENSE, npm publish, GitHub repo. **This is the finish line.**
 
-M2–M7 is the library proper. M1 and M9 are packaging.
+M2–M8 is the library and its CLI. M1 and M9 are packaging.
 
 ## Open questions
 
-1. **Do we ship an Agent Skill?** A `skills/donkeyq` teaching an agent to use the
+1. **`dist/bin.js` bundles the whole library a second time.** The tarball carries
+   `dist/index.js` (81kB) and `dist/bin.js` (91kB), and the second is mostly a
+   copy of the first — 315kB unpacked for a library that is really ~80kB.
+
+   Everything `cli.ts` imports is already on the public index, so the fix is to
+   have the CLI import the built library rather than re-bundle it. The catch is
+   that a relative external, a self-referencing `donkeyq` import, or a
+   `dist/index.js` marked external each behave differently under dev, test and
+   dual publish, and getting it wrong ships a `bin` that cannot find its own
+   library. Not worth the risk mid-milestone; worth 20 minutes in M9 where
+   packaging is the job. Decide there.
+2. **Do we ship an Agent Skill?** A `skills/donkeyq` teaching an agent to use the
    library would be a genuine differentiator, but it is a whole second surface to
    keep in sync with the API. Defer to post-M9, or write it alongside the README?
-2. **Load tests.** Worth a heavy throughput suite, or is the more valuable
+3. **Load tests.** Worth a heavy throughput suite, or is the more valuable
    version here the multi-process competing-consumers test the single-socket
    topology actually warrants (IMPLEMENTATION, "Test plan")?

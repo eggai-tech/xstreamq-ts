@@ -12,6 +12,9 @@ export default defineConfig({
     // Integration tests talk to one real Redis and share key space; running the
     // files in parallel would have them stepping on each other's streams.
     fileParallelism: false,
+    // The registry is a fixed key with no TTL, so it is the one thing that
+    // survives a run. Cleared once at the end rather than per file.
+    globalSetup: ['tests/helpers/teardown.ts'],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'lcov'],

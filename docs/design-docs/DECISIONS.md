@@ -395,3 +395,53 @@ padding, hex and exponent notation, all of which the codec turns into 0 — so a
 clamp alone would have left three more disagreements in place. Lua's `%d` is
 `[0-9]`, the same class as JS's `\d`, so the two now accept precisely the same
 strings. Both sides have a test naming all of them.
+
+### 31. The CLI parses arguments with `node:util`, not a library — 2026-08-03
+
+DECISIONS #12 budgeted for "one zero-dependency argument parser". It turns out
+none is needed: `parseArgs` has been in `node:util` since 18.3, and the engines
+floor is already Node 20.
+
+So the package ships with **zero runtime dependencies including the CLI**, which
+is stronger than the claim #17 was protecting and costs nothing to keep. The
+budget in #12 goes unspent rather than being spent because it was there.
+
+`parseArgs` handles what this CLI actually needs — string and boolean flags, and
+positionals — and throws on an unknown flag, which is exactly the usage error we
+want to report anyway.
+
+### 32. `run()` returns an exit code; `bin.ts` does the exiting — 2026-08-03
+
+`cli.ts` exports `run(argv, io)`, which never calls `process.exit`, never touches
+`process.stdout` directly, and never throws. `bin.ts` is the shebang wrapper
+that supplies the real streams, a real `readline` prompt, and `process.exitCode`.
+
+The split is what makes the CLI testable in-process: every command, including the
+confirmation prompt on a purge, is driven from a normal test with a fake `io` —
+no subprocess, no terminal, no output parsing. The prompt is the reason it
+matters. A purge that asks before destroying dead letters has to be provably
+askable, and that is not a thing you can assert about a spawned process without a
+lot of machinery.
+
+Three exit codes, and the distinction is load-bearing for scripts: **0** ok,
+**1** ran and failed, **2** never valid. `health` returns 1 when unhealthy, so a
+container healthcheck can use it directly.
+
+### 33. The CLI asks before a purge, and warnings go to stderr — 2026-08-03
+
+Two rules that follow from the DLQ being sacred and from `--json` being worth
+having.
+
+**`dlq purge` confirms.** It is the only command in the library that destroys a
+dead letter, there is no undo, and the DLQ is never trimmed — so what is in there
+is everything that ever failed past its retries. `--yes` skips the prompt for
+scripts. A non-TTY declines rather than assuming yes, and says which flag to
+pass: a purge in CI with nobody to answer must not default to deleting.
+
+`dlq redrive` does **not** confirm. It moves messages back to the source rather
+than destroying them, and a poison entry it cannot redrive is left in place and
+named in the output rather than being reported as done.
+
+**Warnings go to stderr.** The library's logger is wired to stderr at warn and
+error, so `--json` output on stdout stays parseable no matter what the library
+has to say while a command runs.

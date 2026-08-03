@@ -17,7 +17,9 @@ file being worked on.
 | `reclaimer.ts` | the PEL scan, backoff, and the atomic move |
 | `client.ts` | `DonkeyQ` — publish, subscribe, lifecycle; the public face of the ops surface |
 | `ops.ts` | the ops algorithms — pending/lag, compaction, redrive, purge — over an explicit key |
-| `cli.ts` | the ops CLI, on one zero-dependency argument parser |
+| `cli.ts` | the ops CLI — `run(argv, io)` returning an exit code, on `node:util`'s `parseArgs` |
+| `bin.ts` | the shebang wrapper: real streams, a real prompt, `process.exitCode` |
+| `version.ts` | the version string, in one place |
 | `lua/*.lua` | the atomic reclaim and redrive scripts — the correctness core |
 
 ## Conventions

@@ -20,6 +20,9 @@
   },
   "homepage": "https://github.com/rockyj/donkeyq-ts",
   "type": "module",
+  "bin": {
+    "donkeyq": "./dist/bin.js"
+  },
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
