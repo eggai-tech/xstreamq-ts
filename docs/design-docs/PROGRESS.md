@@ -217,3 +217,50 @@ no reclaimer at all is a subscriber that believes it is covered and is not.
 **One test I got wrong.** I asserted a `retry` outcome for an entry at `rc 3`
 under `maxRetries: 2` — which correctly routes to the DLQ. The code was right;
 the fixture was.
+
+### 2026-08-03 — M6: the ops surface
+
+Everything a human reaches for when something has gone wrong. 253 tests green.
+
+- **`ops.ts`** (new, DECISIONS #24) — `pendingSummary`, `groupInfos`,
+  `readMessages`, `compactStream`, `redriveOne` / `redriveAll`, `purgeOne` /
+  `purgeAll`, as free functions over a client and an explicit key.
+- **`client.ts`** — the public methods: `pending`, `lag`, `groups`, `depth`,
+  `dlqLength`, `dlqMessages`, `redrive`, `redriveAll`, `purge`, `purgeAll`,
+  `compact`, `compactRetry`, `registered`, `health`, `healthy`. Plus the
+  `donkeyq:registry` write on activation, best-effort per H10.
+- **`connection.ts`** — `isNoGroup` / `isBusyGroup` / `isNoSuchKey`, replacing
+  three hand-rolled copies of the same `message.includes` check.
+- **`replies.ts`** — `successorId`, in BigInt because a stream sequence is a
+  64-bit counter and a floor one too high deletes an entry a group still needs.
+
+**`compact` is the part with a real algorithm in it.** The floor is the oldest id
+*any* group still needs: its oldest pending entry, or one past its
+`last-delivered-id` when its PEL is empty. `XTRIM MINID`, exact, no `~` — an
+approximate trim would keep entries the caller was told were gone. A stream with
+no consumer groups is left completely alone, because there is nobody to define
+"finished with" and deleting the lot is `purge`'s job.
+
+**Two liveness bugs found reviewing M1–M5, fixed here because `healthy()` sits on
+top of them (H11, H12).** `Consumer.alive` was `#running && #loop !== undefined`
+and `Reclaimer.allAlive` was `#running || …` — both report *intent*, not fact, so
+a loop that threw out of its own error handling reported as alive. Now each loop
+marks its own exit in a `.finally`.
+
+The second one the new test found by failing: the crash handler each loop
+attaches at creation logs through the **user-supplied** logger seam, so a logger
+that throws turned the one handler holding a dead loop's rejection into an
+unhandled rejection — crashing the process on a failure donkeyq had already
+contained. Both handlers now guard their own log call.
+
+**Three things the API says out loud** (DECISIONS #25, #26, #27): the registry
+stores JSON so a group named `b.c` cannot collide with a stream named `a.b`;
+`pending`/`lag` throw for a missing group while `depth` reports zeroes, because
+one pair is about existence and the other about numbers; and `healthy()` stays a
+boolean so a readiness probe cannot accidentally test an always-truthy object,
+with `health()` carrying the breakdown.
+
+`redriveAll` pages with an **exclusive** cursor, which is what makes it
+terminate: a redriven entry is deleted but a poison one is deliberately left in
+place, so a scan restarting from `-` would hand back the same unredrivable entry
+forever.

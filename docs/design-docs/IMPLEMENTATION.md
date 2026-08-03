@@ -15,7 +15,8 @@ file being worked on.
 | `connection.ts` | the **one** factory that creates a Redis client; also script registration |
 | `consumer.ts` | one `XREADGROUP` loop per (stream, group). **The hardest file** — no cancellation |
 | `reclaimer.ts` | the PEL scan, backoff, and the atomic move |
-| `client.ts` | `DonkeyQ` — publish, subscribe, lifecycle, inspection, ops |
+| `client.ts` | `DonkeyQ` — publish, subscribe, lifecycle; the public face of the ops surface |
+| `ops.ts` | the ops algorithms — pending/lag, compaction, redrive, purge — over an explicit key |
 | `cli.ts` | the ops CLI, on one zero-dependency argument parser |
 | `lua/*.lua` | the atomic reclaim and redrive scripts — the correctness core |
 
@@ -132,6 +133,31 @@ for PEL attribution and for competing consumers across replicas.
 
 `registerInRegistry` swallows Redis errors only. Anything else propagates,
 because it would be a real bug. The easy mistake is a blanket `catch {}`.
+
+### H11. A liveness flag must come from the loop, not from the intent
+
+`#running` says what shutdown *wants*; it is set by `start()` and `stop()` and
+knows nothing about whether the loop is still going. A loop that throws out of
+its own error handling exits with `#running` still true — so any `alive` built on
+that flag alone reports a dead consumer as healthy, which is the one failure
+`healthy()` exists to catch.
+
+Both loops therefore mark their own exit in a `.finally` on the loop promise, and
+`alive` / `allAlive` require it to be unset. `Reclaimer.stop()` clears the count
+afterwards, because the exits a shutdown asked for are not evidence of ill
+health.
+
+### H12. The crash handler attached at creation must not itself throw
+
+Each loop attaches a `.catch` at creation so a dead loop cannot resurface as an
+unhandled rejection (see the error-handling symmetry invariant). That handler
+logs — through the **injectable logger seam**, which is user code.
+
+A user logger that throws therefore turns the one handler holding the rejection
+into the unhandled rejection it exists to prevent, taking the process down on a
+failure donkeyq had already contained. The `logger.error` call in both crash
+handlers is wrapped in its own `try`/`catch`. Everywhere else a throwing logger
+is the user's bug and is allowed to behave like any other error.
 
 ## Test plan
 

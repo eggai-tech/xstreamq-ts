@@ -271,3 +271,60 @@ rather than at 3am.
 
 `maxRetries: null` remains the explicit way to say "retry forever, no DLQ" — an
 intent, not an omission.
+
+### 24. The ops algorithms live in `ops.ts`, not on `DonkeyQ` — 2026-08-03
+
+A deliberate deviation from the module layout in
+[DESIGN](DESIGN.md#6-module-layout), which put inspection and ops in
+`client.ts`.
+
+Two of them are real algorithms rather than one-line delegations: `compactStream`
+computes a safe floor across every consumer group, and `redriveAll` pages over a
+stream that shrinks underneath it. Both are worth testing against a client rather
+than a whole started queue, and neither has anything to do with lifecycle.
+
+So `ops.ts` holds the logic as free functions over a `ScriptedRedis`, and
+`DonkeyQ` keeps the public methods as thin delegations that apply `keys.*` first.
+Every function in `ops.ts` takes an explicit **key**, never a user-facing stream
+name — key derivation stays in `keys.ts`, so no second naming scheme can grow in
+there.
+
+### 25. The registry stores JSON members, not delimited strings — 2026-08-03
+
+`donkeyq:registry` is a set of `{"stream":"orders","group":"svc"}`.
+
+Both halves are user-chosen strings, so any delimiter collides: a group `b.c` on
+stream `a` is indistinguishable from a group `c` on stream `a.b`. JSON also reads
+clearly under `SMEMBERS` and is self-describing for the v2 dashboard, which is
+the entire reason the set exists.
+
+Set membership is exact-string, so the field order in the encoder is load-bearing
+— the same pair must always produce the same member or every restart would add a
+duplicate row. One function writes it. `parseRegistryMember` **skips** anything it
+does not recognise rather than throwing: the set is shared and long-lived, and a
+row from some future version must not make the whole listing unreadable.
+
+### 26. Ops inspection is strict; the depth report is lenient — 2026-08-03
+
+`pending()` and `lag()` **throw** when the group does not exist. For an ops
+caller, "this group was never created" and "this group has nothing in flight" are
+opposite answers, and reporting `0` for both is how a subscriber that never
+started gets read as a healthy one.
+
+`depth()` is the exception and is deliberately lenient: it reports across the
+main, retry and DLQ streams at once, and a subscription that has simply never
+failed has no retry stream and no DLQ. A depth report that threw for the healthy
+case would be useless.
+
+So: the primitives tell you the truth about existence, the summary tells you the
+numbers. The CLI (M8) uses the summary; anything asserting a subscriber is
+present uses the primitives.
+
+### 27. `healthy()` returns a boolean; `health()` returns the report — 2026-08-03
+
+Two methods rather than one, because the name has to read correctly at the call
+site. A readiness probe wants `if (!(await dq.healthy())) res.status(503)`, and a
+method named `healthy` that resolved to an always-truthy object would be a
+booby trap. The CLI and a human debugging want the breakdown, which is `health()`.
+
+`healthy()` is one line over `health()`.

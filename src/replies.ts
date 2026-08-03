@@ -53,3 +53,20 @@ export const compareIds = (a: string, b: string): number => {
   const [bMs, bSeq] = idSortKey(b);
   return aMs === bMs ? aSeq - bSeq : aMs - bMs;
 };
+
+/**
+ * The smallest stream id strictly greater than `entryId`.
+ *
+ * `XTRIM … MINID` removes entries with an id *lower than* its threshold, so
+ * "everything up to and including this id is finished with" has to be expressed
+ * as the id one step past it. Only the sequence moves: `1700-4` → `1700-5`.
+ *
+ * The arithmetic is BigInt because a stream sequence is a 64-bit counter and
+ * `Number` starts silently rounding above 2^53 — a wrong floor here deletes
+ * entries a group has not finished with.
+ */
+export const successorId = (entryId: string): string => {
+  const [ms = '0', seq = '0'] = entryId.split('-');
+  const next = /^\d+$/.test(seq) ? BigInt(seq) + 1n : 1n;
+  return `${ms}-${next.toString()}`;
+};

@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
-import { dedupeKey, dedupePrefix, dlqKey, REGISTRY_KEY, retryGroup, retryKey, streamKey } from '../../src/keys.js';
+import {
+  dedupeKey,
+  dedupePrefix,
+  dlqKey,
+  parseRegistryMember,
+  REGISTRY_KEY,
+  registryMember,
+  retryGroup,
+  retryKey,
+  streamKey,
+} from '../../src/keys.js';
 
 describe('streamKey', () => {
   it('wraps a plain name in a hash tag', () => {
@@ -63,5 +73,37 @@ describe('dedupe keys', () => {
 describe('registry', () => {
   it('is a fixed key so ops can enumerate without SCAN', () => {
     expect(REGISTRY_KEY).toBe('donkeyq:registry');
+  });
+
+  it('round-trips a (stream, group) pair', () => {
+    const entry = { stream: 'orders', group: 'svc' };
+    expect(parseRegistryMember(registryMember(entry))).toEqual(entry);
+  });
+
+  // Set membership is exact-string: the same pair encoded twice must produce the
+  // same member, or every restart would add a duplicate row to the registry.
+  it('encodes one pair to exactly one member', () => {
+    expect(registryMember({ stream: 'orders', group: 'svc' })).toBe(registryMember({ stream: 'orders', group: 'svc' }));
+  });
+
+  // A delimiter-joined encoding cannot tell these two apart. Both halves are
+  // user-chosen strings, so the encoding has to survive dots in either.
+  it('distinguishes pairs a delimiter would collide', () => {
+    const a = registryMember({ stream: 'a', group: 'b.c' });
+    const b = registryMember({ stream: 'a.b', group: 'c' });
+
+    expect(a).not.toBe(b);
+    expect(parseRegistryMember(a)).toEqual({ stream: 'a', group: 'b.c' });
+    expect(parseRegistryMember(b)).toEqual({ stream: 'a.b', group: 'c' });
+  });
+
+  // The set is shared and long-lived; one row written by a future version must
+  // not make the whole listing unreadable.
+  it('skips members it does not recognise instead of throwing', () => {
+    expect(parseRegistryMember('not json')).toBeUndefined();
+    expect(parseRegistryMember('{"stream":"orders"}')).toBeUndefined();
+    expect(parseRegistryMember('{"stream":1,"group":2}')).toBeUndefined();
+    expect(parseRegistryMember('null')).toBeUndefined();
+    expect(parseRegistryMember('[]')).toBeUndefined();
   });
 });

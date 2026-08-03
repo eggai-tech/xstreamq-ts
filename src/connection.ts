@@ -105,6 +105,31 @@ export const createClient = (url: string, options: CreateClientOptions = {}): Re
  */
 export const duplicateForLoop = (client: Redis, overrides: RedisOptions = {}): Redis => client.duplicate(overrides);
 
+/**
+ * Redis error predicates.
+ *
+ * ioredis surfaces server errors as `ReplyError`s whose only reliable
+ * discriminator is the message prefix, so every call site would otherwise
+ * hand-roll the same `includes` check. They live here, with the rest of the
+ * ioredis-shaped detail.
+ */
+const replyErrorMatches = (error: unknown, prefix: string): boolean =>
+  error instanceof Error && error.message.includes(prefix);
+
+/** The consumer group is gone — the stream was recreated, or the group dropped. */
+export const isNoGroup = (error: unknown): boolean => replyErrorMatches(error, 'NOGROUP');
+
+/** The group already exists. The idempotent-create path treats this as success. */
+export const isBusyGroup = (error: unknown): boolean => replyErrorMatches(error, 'BUSYGROUP');
+
+/**
+ * The key does not exist.
+ *
+ * `XINFO` raises this where `XLEN` and `XRANGE` return an empty result, so an
+ * inspection call has to translate it back into "nothing there".
+ */
+export const isNoSuchKey = (error: unknown): boolean => replyErrorMatches(error, 'no such key');
+
 /** The reply shape of the reclaim script: `[action, newRetryCount]`. */
 export type ReclaimReply = [string, string | number];
 

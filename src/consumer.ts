@@ -23,6 +23,7 @@
 
 import type { Redis } from 'ioredis';
 
+import { isBusyGroup, isNoGroup } from './connection.js';
 import { decode, type Message } from './envelope.js';
 import type { Logger } from './logger.js';
 import { fieldsToObject, type RawEntry } from './replies.js';
@@ -61,8 +62,6 @@ export interface ConsumerOptions {
   startFrom?: string;
 }
 
-const isNoGroup = (error: unknown): boolean => error instanceof Error && error.message.includes('NOGROUP');
-
 export class Consumer {
   readonly #client: Redis;
   readonly #stream: string;
@@ -77,6 +76,14 @@ export class Consumer {
 
   #running = false;
   #loop: Promise<void> | undefined;
+  /**
+   * Set when the loop promise settles, however it settled.
+   *
+   * `#running` says what shutdown *wants*; this says what the loop actually did.
+   * The two diverge in exactly the case `healthy()` exists to catch — a loop that
+   * threw out of its own error handling and left `#running` true behind it.
+   */
+  #exited = false;
   #loopAbort = new AbortController();
   /** The dispatch currently in progress, so `stop()` can drain (or abort) it. */
   #inflight: { promise: Promise<void>; controller: AbortController } | undefined;
@@ -112,9 +119,16 @@ export class Consumer {
     return this.#group;
   }
 
-  /** True while the loop is meant to be running and has not exited. */
+  /**
+   * True while the loop is meant to be running *and* has not exited.
+   *
+   * The `#exited` half is the one that matters: a loop that crashed out of its
+   * own error handling leaves `#running` true, so without it this would report
+   * a dead consumer as alive — which is precisely the failure `healthy()` is
+   * meant to surface.
+   */
   get alive(): boolean {
-    return this.#running && this.#loop !== undefined;
+    return this.#running && this.#loop !== undefined && !this.#exited;
   }
 
   /**
@@ -136,7 +150,7 @@ export class Consumer {
     try {
       await this.#client.xgroup('CREATE', this.#stream, this.#group, at ?? this.#startFrom, 'MKSTREAM');
     } catch (error) {
-      if (!(error instanceof Error) || !error.message.includes('BUSYGROUP')) throw error;
+      if (!isBusyGroup(error)) throw error;
     }
   }
 
@@ -145,16 +159,30 @@ export class Consumer {
     if (this.#loop !== undefined) return;
 
     this.#running = true;
+    this.#exited = false;
     this.#loopAbort = new AbortController();
     this.#abandoned = new Promise<void>((resolve) => {
       this.#abandon = resolve;
     });
-    this.#loop = this.#run();
+    const loop = this.#run();
+    this.#loop = loop;
     // Attached at creation: a loop that dies must not surface later as an
     // unhandled rejection that aborts the rest of shutdown.
-    this.#loop.catch((error: unknown) => {
-      this.#logger.error('consume loop crashed', { stream: this.#stream, group: this.#group, error });
-    });
+    void loop
+      .catch((error: unknown) => {
+        // This handler is the last thing holding a dead loop's rejection, so it
+        // is the one place that must not throw — and the logger is a seam we do
+        // not control. A broken logger is the user's bug to fix; it must not be
+        // ours to crash on.
+        try {
+          this.#logger.error('consume loop crashed', { stream: this.#stream, group: this.#group, error });
+        } catch {
+          /* nothing left to report it to */
+        }
+      })
+      .finally(() => {
+        this.#exited = true;
+      });
   }
 
   /**

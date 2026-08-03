@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { compareIds, fieldsToObject, idSortKey, pairsToObject, toEntries } from '../../src/replies.js';
+import { compareIds, fieldsToObject, idSortKey, pairsToObject, successorId, toEntries } from '../../src/replies.js';
 
 describe('pairsToObject', () => {
   it('folds a flat k,v reply into an object', () => {
@@ -71,5 +71,29 @@ describe('stream id ordering', () => {
     const ids = ['100-0', '9-0', '99-3', '99-0', '1000-1'];
 
     expect([...ids].sort(compareIds)).toEqual(['9-0', '99-0', '99-3', '100-0', '1000-1']);
+  });
+});
+
+// XTRIM MINID removes entries *below* its threshold, so "everything up to and
+// including this id is done with" has to be expressed as the next id along.
+describe('successorId', () => {
+  it('advances the sequence, never the timestamp', () => {
+    expect(successorId('1699000000000-4')).toBe('1699000000000-5');
+  });
+
+  it('is strictly greater than its input, and adjacent to it', () => {
+    expect(compareIds('5-1', successorId('5-1'))).toBeLessThan(0);
+    expect(successorId('5-1')).toBe('5-2');
+  });
+
+  // A stream sequence is a 64-bit counter. Doing this in Number silently rounds
+  // above 2^53, and a floor one too high deletes an entry a group still needs.
+  it('stays exact past the safe-integer boundary', () => {
+    expect(successorId('1-9007199254740993')).toBe('1-9007199254740994');
+  });
+
+  it('defaults a missing or non-numeric sequence to 1', () => {
+    expect(successorId('1699')).toBe('1699-1');
+    expect(successorId('1699-x')).toBe('1699-1');
   });
 });

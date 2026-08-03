@@ -24,6 +24,7 @@ import { decodeLenient, encode, type EnvelopeFields, type Message } from './enve
 import { DonkeyQError } from './errors.js';
 import * as keys from './keys.js';
 import { silentLogger, type Logger } from './logger.js';
+import * as ops from './ops.js';
 import { fieldsToObject, type RawEntry } from './replies.js';
 import {
   DEFAULT_MAX_RETRIES,
@@ -171,11 +172,54 @@ interface Subscription {
   onDlq: OnDlq | undefined;
 }
 
+/** A queue's size from every angle that matters, in one round of calls. */
+export interface QueueDepth {
+  stream: string;
+  group: string;
+  /** Entries retained in the main stream (`XLEN`) — log length, not backlog. */
+  length: number;
+  /** Delivered but not yet acked on the main stream. */
+  pending: number;
+  /** Published but never delivered to this group. `null` when Redis cannot say. */
+  lag: number | null;
+  /** The retry stream: its log length, and how much of it is in flight. */
+  retry: { length: number; pending: number };
+  /** The DLQ. Never trimmed, so this only goes down when a human acts. */
+  dlq: { length: number };
+}
+
+/** What `health()` found. */
+export interface HealthReport {
+  /** Every check passed. This is what `healthy()` returns. */
+  healthy: boolean;
+  /** Whether `start()` has been called and `stop()` has not. */
+  running: boolean;
+  /** Whether the main connection answered a `PING`. */
+  redis: 'ok' | 'unreachable';
+  /** One entry per consume loop, main and retry alike. */
+  consumers: { stream: string; group: string; alive: boolean }[];
+  /** `'none'` when no subscription enabled retries, so there is nothing to run. */
+  reclaimer: 'ok' | 'degraded' | 'none';
+}
+
 /** Unwrap at the public boundary: a Result error becomes a rejected promise. */
 const orThrow = <T>(result: Result<T, Error>): T => {
   if (isErr(result)) throw result.error;
   return result.value;
 };
+
+/**
+ * A bug in our own code rather than a failure of the world.
+ *
+ * The engine only raises these for genuinely broken programs, so they must never
+ * be absorbed by a "best effort" catch — a `TypeError` reported as a failed Redis
+ * write is a bug that hides for as long as the queue keeps working.
+ */
+const isProgrammerError = (error: Error): boolean =>
+  error instanceof TypeError ||
+  error instanceof RangeError ||
+  error instanceof ReferenceError ||
+  error instanceof SyntaxError;
 
 const validateSubscribeOptions = (options: SubscribeOptions): void => {
   if (typeof options.group !== 'string' || options.group.trim() === '') {
@@ -377,6 +421,11 @@ export class DonkeyQ {
 
   /** Give one subscription its own connection(s) and start its loop(s). */
   async #activate(subscription: Subscription): Promise<void> {
+    // Before the loops, so a subscription that fails to start is still findable
+    // by ops tooling — a queue you cannot enumerate is hardest to debug exactly
+    // when it is broken.
+    await this.#registerInRegistry(subscription);
+
     await this.#startConsumer(subscription, {
       stream: subscription.streamKey,
       group: subscription.group,
@@ -533,6 +582,275 @@ export class DonkeyQ {
     const raw = (await this.#require().xrange(key, '-', '+', 'COUNT', options.count ?? 10)) as RawEntry[];
 
     return raw.map(([id, fields]) => decodeLenient(id, fieldsToObject(fields), { stream: key }));
+  }
+
+  /**
+   * In-flight work for a group: delivered but not yet acked (`XPENDING`).
+   *
+   * The per-consumer breakdown is where a stuck worker shows up — one consumer
+   * holding a growing share of the PEL while the others drain.
+   *
+   * Throws if the group does not exist, because "never created" and "nothing in
+   * flight" are different answers and only one of them is good news.
+   */
+  async pending(stream: string, group: string): Promise<ops.PendingSummary> {
+    return ops.pendingSummary(this.#require(), keys.streamKey(stream), group);
+  }
+
+  /**
+   * Entries published but never delivered to this group — the real backlog.
+   *
+   * `null` means Redis cannot compute it: before 7.0 it does not track it at all,
+   * and after a trim removed entries the group had not read the counter is
+   * unrecoverable. Treat `null` as "unknown", not as zero.
+   *
+   * Throws if the group does not exist.
+   */
+  async lag(stream: string, group: string): Promise<number | null> {
+    const key = keys.streamKey(stream);
+    const info = await ops.groupInfo(this.#require(), key, group);
+
+    if (info === undefined) {
+      throw new DonkeyQError(`no consumer group '${group}' on ${key}`);
+    }
+    return info.lag;
+  }
+
+  /** Every consumer group on a stream, with its position and backlog. */
+  async groups(stream: string): Promise<ops.GroupInfo[]> {
+    return ops.groupInfos(this.#require(), keys.streamKey(stream));
+  }
+
+  /**
+   * Length, in-flight and backlog for a (stream, group), across all three
+   * streams — the one call an ops dashboard or `donkeyq depth` wants.
+   *
+   * Unlike {@link DonkeyQ.pending} and {@link DonkeyQ.lag} this is deliberately
+   * lenient: a subscription that has never failed has no retry stream and no DLQ,
+   * and a depth report should say "0" for those rather than fail. Use the strict
+   * primitives when you need to know a group is actually there.
+   */
+  async depth(stream: string, group: string): Promise<QueueDepth> {
+    const client = this.#require();
+    const streamKey = keys.streamKey(stream);
+    const retryStream = keys.retryKey(stream, group);
+    const dlqStream = keys.dlqKey(stream, group);
+
+    const [length, info, retryLength, retryInfo, dlqLength] = await Promise.all([
+      client.xlen(streamKey),
+      ops.groupInfo(client, streamKey, group),
+      client.xlen(retryStream),
+      ops.groupInfo(client, retryStream, keys.retryGroup(group)),
+      client.xlen(dlqStream),
+    ]);
+
+    return {
+      stream,
+      group,
+      length,
+      pending: info?.pending ?? 0,
+      lag: info?.lag ?? null,
+      retry: { length: retryLength, pending: retryInfo?.pending ?? 0 },
+      dlq: { length: dlqLength },
+    };
+  }
+
+  // -- the DLQ -----------------------------------------------------------
+
+  /** How many dead letters are waiting for a human. */
+  async dlqLength(stream: string, group: string): Promise<number> {
+    return this.#require().xlen(keys.dlqKey(stream, group));
+  }
+
+  /**
+   * Read dead letters, oldest first.
+   *
+   * Decoded leniently: a poison dead letter is in the DLQ precisely *because* it
+   * would not decode, and it comes back with its raw fields as the body rather
+   * than making the whole listing fail. Triage is what the DLQ is for.
+   */
+  async dlqMessages(
+    stream: string,
+    group: string,
+    options: { count?: number; start?: string; end?: string } = {},
+  ): Promise<Message[]> {
+    return ops.readMessages(this.#require(), keys.dlqKey(stream, group), options);
+  }
+
+  /**
+   * Send one dead letter back to its source stream as a fresh message.
+   *
+   * Atomic: the republish and the removal from the DLQ are one server-side step,
+   * so a crash cannot leave the message both republished and still dead-lettered
+   * — which is what would redrive it twice on the next attempt.
+   *
+   * The redriven message starts over with `retryCount` 0 and a new id, exactly
+   * like a `publish`. Returns that new id, or `undefined` if the entry was
+   * already gone (so redriving twice is a harmless no-op).
+   *
+   * Throws {@link UnredrivableError} for a dead letter with no body to
+   * republish — and **leaves it in the DLQ**, because a poison entry is the one a
+   * human most needs to look at. Purge it explicitly once triaged.
+   */
+  async redrive(stream: string, group: string, id: string): Promise<string | undefined> {
+    const dlqKey = keys.dlqKey(stream, group);
+    const outcome = await ops.redriveOne(this.#require(), dlqKey, keys.streamKey(stream), id);
+
+    return ops.redriveResultOrThrow(outcome, dlqKey);
+  }
+
+  /**
+   * Redrive every dead letter, oldest first, and report what happened to each.
+   *
+   * Does not throw on an unredrivable entry: one poison message must not stop the
+   * rest of the DLQ from draining. Poison entries stay put and come back in
+   * `unredrivable`.
+   */
+  async redriveAll(stream: string, group: string, options: { limit?: number } = {}): Promise<ops.RedriveReport> {
+    return ops.redriveAll(this.#require(), keys.dlqKey(stream, group), keys.streamKey(stream), options);
+  }
+
+  /** Delete one dead letter. `false` means it was already gone. */
+  async purge(stream: string, group: string, id: string): Promise<boolean> {
+    return ops.purgeOne(this.#require(), keys.dlqKey(stream, group), id);
+  }
+
+  /**
+   * Delete every dead letter, returning how many went.
+   *
+   * The only operation in the library that destroys a dead letter in bulk. There
+   * is no undo and the DLQ is never trimmed automatically, so what is here is
+   * everything that ever failed past its retries.
+   */
+  async purgeAll(stream: string, group: string): Promise<number> {
+    return ops.purgeAll(this.#require(), keys.dlqKey(stream, group));
+  }
+
+  // -- compaction --------------------------------------------------------
+
+  /**
+   * Trim a stream up to the oldest entry any consumer group still needs.
+   *
+   * Streams do not shrink on consumption — an acked entry stays in the log — so
+   * this is how a long-lived stream stops growing forever. It is safe in a way
+   * `MAXLEN` is not: the floor is computed from the groups themselves (their
+   * oldest pending entry, or one past their last delivered id), so it can never
+   * remove something a subscriber has not finished with.
+   *
+   * A stream with no consumer groups is left completely alone: there is nobody to
+   * define "finished with", and deleting everything is `purge`'s job.
+   *
+   * Returns the number of entries removed.
+   */
+  async compact(stream: string): Promise<number> {
+    return ops.compactStream(this.#require(), keys.streamKey(stream));
+  }
+
+  /**
+   * The same, for a subscription's retry stream.
+   *
+   * Worth knowing about: `retryMaxLen` defaults to no trim precisely because a
+   * `MAXLEN` cap can drop entries that are still mid-retry, so under a failure
+   * storm the retry stream is the one that grows. This trims it without that
+   * risk.
+   */
+  async compactRetry(stream: string, group: string): Promise<number> {
+    return ops.compactStream(this.#require(), keys.retryKey(stream, group));
+  }
+
+  // -- registry and health -----------------------------------------------
+
+  /**
+   * Every (stream, group) donkeyq has seen, from the registry set.
+   *
+   * The set exists so ops tooling can enumerate subscriptions without a `SCAN`
+   * across the keyspace. It is a durable catalogue, not a liveness signal: a pair
+   * stays listed after its process stops, which is the point — you want to find
+   * the DLQ of a subscriber that is currently down.
+   */
+  async registered(): Promise<keys.RegistryEntry[]> {
+    const members = await this.#require().smembers(this.#registryKey);
+
+    return members
+      .map((member) => keys.parseRegistryMember(member))
+      .filter((entry): entry is keys.RegistryEntry => entry !== undefined);
+  }
+
+  /**
+   * Record a (stream, group) in the registry. Best effort, by design.
+   *
+   * A registry write failing must never stop a subscription going live —
+   * enumeration is an ops convenience, message delivery is the product. But
+   * "best effort" means *Redis* errors only: a blanket catch here would swallow
+   * a genuine bug in donkeyq's own code and report the queue as fine.
+   */
+  async #registerInRegistry(subscription: Subscription): Promise<void> {
+    try {
+      await this.#require().sadd(
+        this.#registryKey,
+        keys.registryMember({ stream: subscription.stream, group: subscription.group }),
+      );
+    } catch (error) {
+      // A TypeError or the like is our own bug, not Redis being unavailable, and
+      // it must surface rather than being written off as a failed write.
+      if (!(error instanceof Error) || isProgrammerError(error)) throw error;
+
+      this.#logger.warn('registry write failed; ops enumeration may be incomplete', {
+        stream: subscription.stream,
+        group: subscription.group,
+        error,
+      });
+    }
+  }
+
+  /**
+   * Probe every moving part: the connection, each consume loop, the reclaimer.
+   *
+   * The loop checks are the ones that earn their keep. A consume or reclaim loop
+   * that throws out of its own error handling exits silently — Redis is fine,
+   * `running` is still true, and nothing is being delivered. This is the only
+   * place that shows up.
+   */
+  async health(): Promise<HealthReport> {
+    const consumers = this.#consumers.map((consumer) => ({
+      stream: consumer.stream,
+      group: consumer.group,
+      alive: consumer.alive,
+    }));
+
+    const reclaimer =
+      this.#reclaimer === undefined || this.#reclaimer.loopCount === 0
+        ? 'none'
+        : this.#reclaimer.allAlive
+          ? 'ok'
+          : 'degraded';
+
+    const redis = await this.#ping();
+
+    return {
+      healthy: this.#running && redis === 'ok' && consumers.every((c) => c.alive) && reclaimer !== 'degraded',
+      running: this.#running,
+      redis,
+      consumers,
+      reclaimer,
+    };
+  }
+
+  /** {@link DonkeyQ.health} as a single boolean, for a readiness probe. */
+  async healthy(): Promise<boolean> {
+    return (await this.health()).healthy;
+  }
+
+  async #ping(): Promise<'ok' | 'unreachable'> {
+    if (this.#client === undefined) return 'unreachable';
+
+    try {
+      await this.#client.ping();
+      return 'ok';
+    } catch (error) {
+      this.#logger.warn('health check could not reach Redis', { error });
+      return 'unreachable';
+    }
   }
 }
 
