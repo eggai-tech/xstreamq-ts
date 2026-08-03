@@ -452,3 +452,40 @@ writing is the multi-process competing-consumers test, not a throughput suite.
 **Left to do:** create the GitHub repo (`git remote` is still empty while
 `repository` and `homepage` already point at it) and `npm publish`. The name is
 still free on the registry, re-checked today.
+
+### 2026-08-03 — M9: published 🎉
+
+**`donkeyq@0.1.0` is on npm.** The finish line set in DECISIONS #15, reached.
+
+```
+donkeyq@0.1.0 | MIT | deps: none | versions: 1
+unpacked 251.2 kB · bin: donkeyq
+https://github.com/rocky-jaiswal/donkeyq-ts
+```
+
+Verified from the registry rather than from a local tarball: a fresh `npm init`,
+`npm install donkeyq ioredis`, then subscribe → publish → consume round trip on
+Node, plus `npx donkeyq depth` reading the same queue back. ESM and CJS both
+resolve, and `deps: none` is on the package page.
+
+`prepublishOnly` did its job — check, build, and the tarball smoke test all ran
+before anything uploaded.
+
+**What the project is at 1.0-minus-the-number:** publish and consume with
+at-least-once delivery, a visibility timeout, retries with exponential backoff
+and jitter, a dead-letter queue that is never trimmed, atomic redrive and purge,
+opt-in dedupe, typed bodies inferred from any Standard Schema, an ops surface and
+CLI, and a health probe that notices a dead background loop. 359 tests on Node
+20/22/24 against a real Redis, on both ioredis majors. Zero runtime dependencies.
+
+**The habit that paid for itself.** Nearly every expensive bug in this log was
+found by making a document executable rather than by reading code: the README's
+`maxRetries: -1` (compile the examples), typed bodies never actually typing
+(probe the types), the missing `.d.cts` (smoke the tarball), CI running without
+AOF (assert the harness), a reclaimer test passing with no config registered
+(assert the loop exists). Docs that cannot lie are worth more than docs that are
+merely correct today.
+
+**Next**, whenever there is appetite: the parked multi-process
+competing-consumers test, and the v2 items already scoped in DESIGN — a mountable
+web dashboard, and scheduled/delayed delivery via a timestamp-scored ZSET.
