@@ -328,3 +328,70 @@ method named `healthy` that resolved to an always-truthy object would be a
 booby trap. The CLI and a human debugging want the breakdown, which is `health()`.
 
 `healthy()` is one line over `health()`.
+
+### 28. Dedupe narrows duplicates; it is not a lock, and we say so — 2026-08-03
+
+The marker is written **after the handler returns and before the ack**, and both
+halves of that are load-bearing (IMPLEMENTATION H13). Writing it first would make
+it a claim, and a crash mid-handler would then have the redelivery skip work that
+never happened — silent loss. Writing it after the ack would leave the one window
+that actually matters wide open.
+
+What it therefore *is*: cover for the gap at-least-once opens by design — a
+handler that completed but whose ack never landed, which the reclaimer will
+retry in good faith.
+
+What it is **not**: mutual exclusion. Two copies of one message in flight at the
+same time both run, because neither has finished to write a marker. Making it a
+lock would mean claiming before the handler, which is the silent-loss design
+above. So the honest framing goes in the option's own docs, exactly like the
+`AbortSignal` limitation (#7): handlers still have to be idempotent, and dedupe
+is what stops the *common* redelivery from being a second charge to someone's
+card.
+
+Consequences that follow from "it is an optimisation": a failed marker write logs
+and acks anyway (refusing to ack would manufacture a certain duplicate to avoid a
+possible one), and a failed marker *check* processes the message (skipping on a
+Redis hiccup would drop work).
+
+### 29. A too-short `dedupeTtlMs` warns at registration — 2026-08-03
+
+DECISIONS #4 named this footgun — "`dedupeTtl` must exceed the whole retry
+window" — and everything needed to check it is already on the subscription, so
+`retryWindowMs` computes the bound and `subscribe` warns.
+
+A warning, not an error, unlike the retry-tuning check in #23. There the options
+were entirely void; here they work, just not for the late redeliveries. And
+`maxRetries: null` has an infinite window, so a hard check would make "dedupe
+plus unlimited retries" unconfigurable — a legitimate setup that simply cannot be
+covered past the TTL. It gets its own warning saying that in as many words.
+
+The window is deliberately an over-estimate: every attempt's escalated threshold,
+jitter taken at maximum, plus one scan interval each. Warning slightly early
+beats missing the case it exists for.
+
+### 30. `rc` is a non-negative integer string, or it is 0 — 2026-08-03
+
+**Confirmed by Rocky.** Found reviewing M1–M5; fixed as a joint
+`envelope.ts` + `reclaimer.ts` + `reclaim.lua` change, as the open-contract
+invariant requires.
+
+The envelope already defaulted unusable `rc` values to 0 — missing, empty,
+non-numeric, fractional. But `"-5"` is a *valid* integer, so it passed straight
+through both the codec's `/^-?\d+$/` and the Lua's `tonumber`. Junk that failed to
+parse was repaired; junk that parsed was trusted.
+
+The cost is a lost message. `rc + 1` climbing from below zero never crosses
+`maxRetries`, so the entry retries forever and is never dead-lettered —
+`maxRetries` silently stops applying to it, with nothing in the logs to say why.
+
+So the rule is finished rather than patched: **`rc` is a non-negative integer
+string, or it is nothing.** The codec's pattern loses its `-?`, and the Lua gets a
+`parse_rc` built on `string.match(raw, '^%d+$')` instead of a bare `tonumber`.
+
+Matching the *pattern* rather than clamping the *number* is what buys exact
+parity, and that is the point of the change. `tonumber` also accepts whitespace
+padding, hex and exponent notation, all of which the codec turns into 0 — so a
+clamp alone would have left three more disagreements in place. Lua's `%d` is
+`[0-9]`, the same class as JS's `\d`, so the two now accept precisely the same
+strings. Both sides have a test naming all of them.

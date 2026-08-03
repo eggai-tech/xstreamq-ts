@@ -19,6 +19,14 @@
  * This is deliberately plain sequential code rather than a Result pipeline: the
  * control flow here *is* the correctness argument — which awaits may fail, what
  * gets acked, what is left un-acked on purpose (DECISIONS #16).
+ *
+ * **On dedupe.** When it is enabled, the dispatch checks an idempotency marker
+ * before running the handler and writes one after — *before* the ack. It narrows
+ * duplicate delivery; it does not eliminate it, and it is not a lock. Two copies
+ * of one message that are in flight simultaneously will both run, because
+ * neither has finished to write a marker yet. What it does close is the window
+ * that at-least-once opens by design: work that completed but whose ack did not
+ * land. `#markProcessed` carries the argument for why the ordering is what it is.
  */
 
 import type { Redis } from 'ioredis';
@@ -48,6 +56,18 @@ export type Handler<T = unknown> = (message: Message<T>, ctx: HandlerContext) =>
 /** How long to wait after a Redis error before trying the loop again. */
 const ERROR_BACKOFF_MS = 500;
 
+/**
+ * Where a consumer writes its idempotency markers, and how long they live.
+ *
+ * The prefix is keyed on the **base** group, so a subscription's main and retry
+ * consumers share one marker namespace — that sharing is the entire point (see
+ * {@link Consumer}).
+ */
+export interface DedupeOptions {
+  prefix: string;
+  ttlMs: number;
+}
+
 export interface ConsumerOptions {
   client: Redis;
   stream: string;
@@ -60,6 +80,8 @@ export interface ConsumerOptions {
   schema?: Schema | undefined;
   /** `'$'` (tail, default) or `'0'` (head). First-creation only — see {@link Consumer.ensureGroup}. */
   startFrom?: string;
+  /** Opt-in idempotency markers. Absent means no dedupe and no extra round-trips. */
+  dedupe?: DedupeOptions | undefined;
 }
 
 export class Consumer {
@@ -73,6 +95,7 @@ export class Consumer {
   readonly #count: number;
   readonly #schema: Schema | undefined;
   readonly #startFrom: string;
+  readonly #dedupe: DedupeOptions | undefined;
 
   #running = false;
   #loop: Promise<void> | undefined;
@@ -109,6 +132,7 @@ export class Consumer {
     this.#count = options.count ?? 10;
     this.#schema = options.schema;
     this.#startFrom = options.startFrom ?? '$';
+    this.#dedupe = options.dedupe;
   }
 
   get stream(): string {
@@ -371,6 +395,12 @@ export class Consumer {
       return;
     }
 
+    // Checked here, before the schema: `dedupId` needs the decode (it comes from
+    // the `oid` field), but nothing after it. Re-validating a body we have
+    // already processed would only spend work to reach the same ack — and would
+    // strand the message if the schema had tightened since.
+    if (await this.#alreadyProcessed(decoded.value.dedupId, id)) return;
+
     const message = await this.#validate(decoded.value, id);
     if (message === undefined) return;
 
@@ -389,8 +419,88 @@ export class Consumer {
       return;
     }
 
+    // After the handler, before the ack — and that order is the whole design.
+    await this.#markProcessed(message.dedupId, id);
+
     await this.#client.xack(this.#stream, this.#group, id);
     this.#logger.debug('acked', { stream: this.#stream, group: this.#group, id });
+  }
+
+  /**
+   * Has this message already been handled? If so, ack it and move on.
+   *
+   * The ack is the point: a duplicate that was left pending would be reclaimed,
+   * retried and eventually dead-lettered, turning a successfully-processed
+   * message into a dead letter.
+   *
+   * A failed lookup is treated as "not seen". Handlers are required to be
+   * idempotent regardless, so re-running one is the safe direction — skipping a
+   * message because Redis hiccuped during the *check* would drop work.
+   */
+  async #alreadyProcessed(dedupId: string, id: string): Promise<boolean> {
+    if (this.#dedupe === undefined) return false;
+
+    let seen = false;
+    try {
+      seen = (await this.#client.exists(`${this.#dedupe.prefix}${dedupId}`)) > 0;
+    } catch (error) {
+      this.#logger.warn('dedupe check failed; processing the message anyway', {
+        stream: this.#stream,
+        group: this.#group,
+        id,
+        error,
+      });
+      return false;
+    }
+
+    if (!seen) return false;
+
+    this.#logger.debug('already processed; acking without re-running the handler', {
+      stream: this.#stream,
+      group: this.#group,
+      id,
+      dedupId,
+    });
+    await this.#client.xack(this.#stream, this.#group, id);
+    return true;
+  }
+
+  /**
+   * Record that this message is done — after the handler, before the ack.
+   *
+   * Both halves of that ordering are load-bearing.
+   *
+   * **After the handler**, because a marker written first would be a claim: crash
+   * mid-handler and the redelivery finds the marker, skips, and acks work that
+   * never happened. That is silent loss, which is the one thing this library will
+   * not do.
+   *
+   * **Before the ack**, because the gap between them is the window dedupe
+   * actually closes. An ack that fails — a blip, a failover — leaves a fully
+   * processed message in the PEL, where the reclaimer will dutifully retry it.
+   * The marker is what makes that redelivery a no-op instead of a second charge
+   * to someone's card.
+   *
+   * The marker is an optimisation, so a failed write is logged and the ack
+   * proceeds: the work *is* done, and refusing to ack would manufacture a certain
+   * duplicate to avoid a possible one.
+   */
+  async #markProcessed(dedupId: string, id: string): Promise<void> {
+    if (this.#dedupe === undefined) return;
+
+    try {
+      // The value is the delivery that did the work — free, and the first thing
+      // you want when triaging "why was this skipped?".
+      await this.#client.set(`${this.#dedupe.prefix}${dedupId}`, id, 'PX', this.#dedupe.ttlMs);
+    } catch (error) {
+      this.#logger.warn('dedupe marker write failed; acking anyway, a later duplicate may re-run', {
+        stream: this.#stream,
+        group: this.#group,
+        id,
+        dedupId,
+        error,
+      });
+    }
   }
 
   /** Apply the schema, if any. `undefined` means poison — left for the reclaimer. */

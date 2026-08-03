@@ -25,6 +25,10 @@ export const RECLAIM_LUA = `-- Atomically reclaim one stuck PEL entry: move it t
 -- field and stamp \`oid\` (original id), copying every other field verbatim — so
 -- this works for any body without cjson touching it.
 --
+-- \`parse_rc\` below must accept exactly what the codec's parseRetryCount accepts.
+-- The envelope is an open contract, so both sides read foreign values, and any
+-- disagreement between them is a routing bug (see envelope.ts).
+--
 -- KEYS[1] = source stream key
 -- KEYS[2] = retry stream key
 -- KEYS[3] = dlq stream key ("" when no DLQ is configured)
@@ -73,13 +77,28 @@ if (not entries) or (#entries == 0) then
   return {'gone', 0}
 end
 
+-- \`rc\` is a non-negative integer string, or it is nothing.
+--
+-- This must accept EXACTLY what the codec's parseRetryCount accepts (/^\\d+$/) —
+-- Lua's %d is [0-9], the same class. A bare tonumber() would be wrong in both
+-- directions: it accepts negatives, hex, exponents and whitespace that the codec
+-- turns into 0, and every one of those disagreements is a routing bug. A
+-- negative is the dangerous one: rc + 1 climbs from below zero, never crosses
+-- max_retries, and the message retries forever instead of dead-lettering.
+local function parse_rc(raw)
+  if raw ~= nil and string.match(raw, '^%d+$') ~= nil then
+    return tonumber(raw)
+  end
+  return 0
+end
+
 -- entries[1] = { id, { field1, value1, field2, value2, ... } }
 local fields = entries[1][2]
-local rc, has_rc, has_oid, has_body = nil, false, false, false
+local rc, has_rc, has_oid, has_body = 0, false, false, false
 local i = 1
 while i <= #fields do
   local k = fields[i]
-  if     k == 'rc'  then has_rc = true; rc = tonumber(fields[i + 1])
+  if     k == 'rc'  then has_rc = true; rc = parse_rc(fields[i + 1])
   elseif k == 'oid' then has_oid = true
   elseif k == 'b'   then has_body = true end
   i = i + 2
@@ -115,12 +134,12 @@ end
 
 -- 3. Poison: no body field — nothing a handler could ever process. DLQ it
 --    (unbounded) or, with no DLQ, drop it (ack) loudly rather than spin forever.
---    A missing or non-numeric rc is NOT poison: the envelope is documented as
---    open, a foreign producer may publish bare {b=...} entries, and the
---    envelope codec defaults rc to 0 — so the consumer happily processes them. The
---    Lua must agree, or the first handler failure would skip every retry
---    (straight to DLQ) or, with max_retries unlimited, ack-and-drop the
---    message. Treat it as 0; the rewrite above repairs the field on the copy.
+--    An unusable rc is NOT poison: the envelope is documented as open, a foreign
+--    producer may publish bare {b=...} entries, and the envelope codec defaults
+--    rc to 0 — so the consumer happily processes them. The Lua must agree, or the
+--    first handler failure would skip every retry (straight to DLQ) or, with
+--    max_retries unlimited, ack-and-drop the message. parse_rc treats it as 0;
+--    the rewrite above repairs the field on the copy.
 if not has_body then
   if dlq ~= '' then
     redis.call('XADD', unpack(build_xadd(dlq, -1, nil)))
@@ -130,9 +149,6 @@ if not has_body then
     redis.call('XACK', source, group, id)
     return {'poison_drop', 0}
   end
-end
-if rc == nil then
-  rc = 0
 end
 
 -- 4. Route: DLQ once the bumped count exceeds max_retries, else the retry stream.

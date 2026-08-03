@@ -65,12 +65,22 @@ export interface Message<T = unknown> {
 }
 
 /**
+ * `rc` is a **non-negative integer string**, or it is nothing.
+ *
  * A retry count is only ever written by us or by the Lua, both of which write a
- * plain integer. Anything else on the wire came from a foreign producer, and the
- * open-contract rule says treat it as 0 rather than as poison.
+ * plain non-negative integer. Anything else on the wire came from a foreign
+ * producer, and the open-contract rule says treat it as 0 rather than as poison.
+ *
+ * The `-` is deliberately absent from the pattern. A negative count parses fine
+ * as a number but is not a retry count, and trusting one means `rc + 1` climbs
+ * from below zero and never crosses `maxRetries` — the message retries forever
+ * and is never dead-lettered. `reclaim.lua` matches this pattern exactly; if the
+ * two ever diverge the disagreement becomes a routing bug.
  */
+const RETRY_COUNT_PATTERN = /^\d+$/;
+
 const parseRetryCount = (raw: string | undefined): number =>
-  raw !== undefined && /^-?\d+$/.test(raw) ? Number.parseInt(raw, 10) : 0;
+  raw !== undefined && RETRY_COUNT_PATTERN.test(raw) ? Number.parseInt(raw, 10) : 0;
 
 const parseHeaders = (raw: string | undefined): Record<string, unknown> => {
   if (raw === undefined) return {};

@@ -281,6 +281,66 @@ describe.skipIf(!available)('the reclaimer', () => {
       expect(outcomes[0]).toMatchObject({ action: 'retry', retryCount: 1 });
       expect((await entriesOf(keys.retryKey(name, 'svc')))[0]?.body).toEqual({ from: 'elsewhere' });
     });
+
+    /**
+     * The Lua's `rc` parsing has to accept exactly what the codec accepts.
+     *
+     * A bare `tonumber()` reads all of these as numbers where the codec defaults
+     * them to 0, and every disagreement is a routing bug. The negative is the one
+     * that costs messages: `rc + 1` climbing from below zero never crosses
+     * `max_retries`, so the entry retries forever and `maxRetries` silently stops
+     * applying to it.
+     */
+    it.each([
+      ['negative', '-5'],
+      ['whitespace-padded', ' 3'],
+      ['hexadecimal', '0x10'],
+      ['exponent', '1e3'],
+      ['fractional', '2.5'],
+      ['non-numeric', 'abc'],
+    ])('reads a %s rc as 0, exactly as the codec does', async (label, rc) => {
+      const name = stream(`rc-${label}`);
+      const client = await inspect();
+      const key = keys.streamKey(name);
+      await client.xgroup('CREATE', key, 'svc', '$', 'MKSTREAM').catch(() => undefined);
+      await client.xadd(key, '*', 'b', '{"id":1}', 'rc', rc);
+      await client.xreadgroup('GROUP', 'svc', 'w', 'COUNT', 10, 'STREAMS', key, '>');
+
+      const outcomes = await (await reclaimerFor()).reclaimOnce(configFor(name));
+
+      expect(outcomes[0]).toMatchObject({ action: 'retry', retryCount: 1 });
+      // And the copy carries a repaired field, so the bad value does not persist.
+      expect((await entriesOf(keys.retryKey(name, 'svc')))[0]?.retryCount).toBe(1);
+    });
+
+    // The whole point: a negative rc must still reach the DLQ. Read as-is it
+    // would climb -4, -3, -2 … and never get there.
+    it('still dead-letters an entry whose rc started negative', async () => {
+      const name = stream('rc-negative-dlq');
+      const client = await inspect();
+      const key = keys.streamKey(name);
+      const reclaimer = await reclaimerFor();
+      await client.xgroup('CREATE', key, 'svc', '$', 'MKSTREAM').catch(() => undefined);
+      await client.xadd(key, '*', 'b', '{"id":1}', 'rc', '-999999');
+      await client.xreadgroup('GROUP', 'svc', 'w', 'COUNT', 10, 'STREAMS', key, '>');
+
+      // maxRetries 2, so: rc 0 → 1 → 2 → 3, and 3 exceeds the cap.
+      expect((await reclaimer.reclaimOnce(configFor(name)))[0]).toMatchObject({ action: 'retry', retryCount: 1 });
+
+      const retryConfig = configFor(name, {
+        stream: keys.retryKey(name, 'svc'),
+        group: 'svc-retry',
+        retryStream: keys.retryKey(name, 'svc'),
+      });
+      await client.xgroup('CREATE', keys.retryKey(name, 'svc'), 'svc-retry', '0').catch(() => undefined);
+      await client.xreadgroup('GROUP', 'svc-retry', 'w', 'COUNT', 10, 'STREAMS', keys.retryKey(name, 'svc'), '>');
+      expect((await reclaimer.reclaimOnce(retryConfig))[0]).toMatchObject({ action: 'retry', retryCount: 2 });
+
+      await client.xreadgroup('GROUP', 'svc-retry', 'w', 'COUNT', 10, 'STREAMS', keys.retryKey(name, 'svc'), '>');
+      expect((await reclaimer.reclaimOnce(retryConfig))[0]).toMatchObject({ action: 'dlq', retryCount: 3 });
+
+      expect(await entriesOf(keys.dlqKey(name, 'svc'))).toHaveLength(1);
+    });
   });
 
   describe('scanning', () => {

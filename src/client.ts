@@ -19,7 +19,7 @@ import os from 'node:os';
 import type { Redis, RedisOptions } from 'ioredis';
 
 import { createClient, duplicateForLoop, registerScripts, type ScriptedRedis } from './connection.js';
-import { Consumer, type Handler } from './consumer.js';
+import { Consumer, type DedupeOptions, type Handler } from './consumer.js';
 import { decodeLenient, encode, type EnvelopeFields, type Message } from './envelope.js';
 import { DonkeyQError } from './errors.js';
 import * as keys from './keys.js';
@@ -30,6 +30,7 @@ import {
   DEFAULT_MAX_RETRIES,
   DEFAULT_RECLAIM_INTERVAL_MS,
   Reclaimer,
+  retryWindowMs,
   type OnDlq,
   type ReclaimerConfig,
 } from './reclaimer.js';
@@ -148,6 +149,27 @@ export interface SubscribeOptions {
   backoffJitter?: number;
   /** Called after a message lands in the DLQ. Throwing from it is logged, never fatal. */
   onDlq?: OnDlq;
+
+  /**
+   * How long to remember that a message was processed, so a redelivery of it is
+   * acked instead of handled again. **Opt-in**; unset means no markers and no
+   * extra round-trips.
+   *
+   * This narrows duplicate delivery, it does not remove it, and it is **not a
+   * lock**. Two copies of one message in flight at the same time will both run:
+   * neither has finished to write a marker yet. What it does close is the window
+   * at-least-once opens by design — a handler that completed but whose ack never
+   * landed, which the reclaimer will otherwise retry in good faith.
+   *
+   * **Set it longer than your whole retry window**, or the marker expires before
+   * the last retry can be caught by it. donkeyq computes that window from your
+   * retry settings and warns at registration if this is below it.
+   *
+   * Markers are shared between the main and retry consumers, keyed on
+   * {@link Message.dedupId}, so a message handled on the main stream dedupes its
+   * own retry-stream copy.
+   */
+  dedupeTtlMs?: number;
 }
 
 interface Subscription {
@@ -170,6 +192,8 @@ interface Subscription {
   backoffMaxMs: number | undefined;
   backoffJitter: number;
   onDlq: OnDlq | undefined;
+  /** `undefined` means dedupe is off for this subscription. */
+  dedupe: DedupeOptions | undefined;
 }
 
 /** A queue's size from every angle that matters, in one round of calls. */
@@ -234,7 +258,47 @@ const validateSubscribeOptions = (options: SubscribeOptions): void => {
   if (options.startFrom !== undefined && options.startFrom !== '$' && options.startFrom !== '0') {
     throw new DonkeyQError(`startFrom must be '$' (tail, the default) or '0' (head); got ${String(options.startFrom)}`);
   }
+  if (options.dedupeTtlMs !== undefined && options.dedupeTtlMs <= 0) {
+    throw new DonkeyQError(
+      'dedupeTtlMs must be > 0 (it is how long a processed message is remembered); omit it to disable dedupe',
+    );
+  }
   validateRetryOptions(options);
+};
+
+/**
+ * Warn when the markers will not outlive the retries they exist to cover.
+ *
+ * A TTL below the retry window deduplicates the early redeliveries and silently
+ * stops covering the late ones — the subscription keeps working, just
+ * occasionally twice, and nothing in the logs connects the two. Cheap to detect
+ * at registration from settings we already have, so we do.
+ *
+ * A warning rather than an error: it still works, partially, and the unlimited
+ * case has no finite TTL that would satisfy a hard check.
+ */
+const warnOnShortDedupeTtl = (options: SubscribeOptions, logger: Logger): void => {
+  if (options.dedupeTtlMs === undefined || options.retryOnIdleMs === undefined) return;
+
+  const window = retryWindowMs({
+    minIdleMs: options.retryOnIdleMs,
+    intervalMs: options.reclaimIntervalMs ?? DEFAULT_RECLAIM_INTERVAL_MS,
+    maxRetries: options.maxRetries === null ? undefined : (options.maxRetries ?? DEFAULT_MAX_RETRIES),
+    backoffMultiplier: options.backoffMultiplier ?? 1,
+    backoffMaxMs: options.backoffMaxMs,
+    backoffJitter: options.backoffJitter ?? 0,
+  });
+
+  if (options.dedupeTtlMs >= window) return;
+
+  logger.warn(
+    Number.isFinite(window)
+      ? 'dedupeTtlMs is below this subscription’s retry window, so markers can expire ' +
+          'before the last retry and a late redelivery would run the handler again'
+      : 'dedupeTtlMs cannot cover unlimited retries (maxRetries: null), so a redelivery ' +
+          'after the TTL will run the handler again',
+    { group: options.group, dedupeTtlMs: options.dedupeTtlMs, retryWindowMs: window },
+  );
 };
 
 const validateRetryOptions = (options: SubscribeOptions): void => {
@@ -331,6 +395,7 @@ export class DonkeyQ {
    */
   async subscribe<T = unknown>(stream: string, handler: Handler<T>, options: SubscribeOptions): Promise<void> {
     validateSubscribeOptions(options);
+    warnOnShortDedupeTtl(options, this.#logger);
 
     const group = options.group;
     if (this.#subscriptions.some((s) => s.stream === stream && s.group === group)) {
@@ -365,6 +430,14 @@ export class DonkeyQ {
       backoffMaxMs: options.backoffMaxMs,
       backoffJitter: options.backoffJitter ?? 0,
       onDlq: options.onDlq,
+      // Keyed on the BASE group, not this consumer's. The main and retry
+      // consumers run on different groups and must share one marker namespace,
+      // or a message handled on the main stream would not dedupe its own
+      // retry-stream copy — which is the redelivery most worth catching.
+      dedupe:
+        options.dedupeTtlMs === undefined
+          ? undefined
+          : { prefix: keys.dedupePrefix(stream, group), ttlMs: options.dedupeTtlMs },
     };
 
     this.#subscriptions.push(subscription);
@@ -472,6 +545,8 @@ export class DonkeyQ {
       count: subscription.count,
       schema: subscription.schema,
       startFrom: where.startFrom,
+      // The same markers for both loops — see the subscription's `dedupe`.
+      dedupe: subscription.dedupe,
     });
 
     await consumer.ensureGroup();

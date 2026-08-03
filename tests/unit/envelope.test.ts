@@ -119,6 +119,13 @@ describe('decode — open-contract defaults', () => {
     ['empty', ''],
     ['non-numeric', 'abc'],
     ['fractional', '1.5'],
+    // Every one of these parses as a number somewhere but is not a retry count.
+    // `reclaim.lua`'s parse_rc rejects the same set — a bare tonumber() there
+    // would accept all four and disagree with this side.
+    ['negative', '-5'],
+    ['whitespace-padded', ' 3'],
+    ['hexadecimal', '0x10'],
+    ['exponent', '1e3'],
   ])('treats a %s retry count as 0, not as poison', (_label, rc) => {
     const fields: EnvelopeFields = { [FIELD_BODY]: '{}' };
     if (rc !== undefined) fields[FIELD_RETRY] = rc;
@@ -127,6 +134,16 @@ describe('decode — open-contract defaults', () => {
 
     expect(isOk(result)).toBe(true);
     expect(unwrap(result).retryCount).toBe(0);
+  });
+
+  // The one that costs messages if it is wrong. A negative rc read as-is makes
+  // `rc + 1` climb from below zero, so it never crosses maxRetries: the message
+  // retries forever and is never dead-lettered, with maxRetries silently not
+  // applying to it.
+  it('never reports a negative retry count', () => {
+    for (const rc of ['-1', '-5', '-999999']) {
+      expect(unwrap(decode('1-0', { [FIELD_BODY]: '{}', [FIELD_RETRY]: rc })).retryCount).toBe(0);
+    }
   });
 
   it('never lets broken headers turn a good message into poison', () => {

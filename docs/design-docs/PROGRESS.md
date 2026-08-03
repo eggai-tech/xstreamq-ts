@@ -264,3 +264,67 @@ with `health()` carrying the breakdown.
 terminate: a redriven entry is deleted but a poison one is deliberately left in
 place, so a scan restarting from `-` would hand back the same unredrivable entry
 forever.
+
+### 2026-08-03 — M7: dedupe
+
+Opt-in idempotency markers. 270 tests green. **M2–M7 is the library proper, and
+it is now complete** — what is left is the CLI and packaging.
+
+- **`consumer.ts`** — the check before the handler and the marker after it,
+  `SET … PX` on the consumer's own connection. `DedupeOptions` carries the prefix
+  and the TTL; the consumer never derives a key itself.
+- **`client.ts`** — `dedupeTtlMs`, its validation, and the shared-prefix wiring.
+- **`reclaimer.ts`** — `retryWindowMs`, the bound a TTL has to clear.
+
+**The ordering is the entire design** (DECISIONS #28, H13): after the handler, so
+a crash mid-handler cannot have the redelivery skip work that never happened;
+before the ack, because the gap between them is the only window dedupe actually
+closes. It is not a lock, and the option's own docs say so — two copies in flight
+at once both run, since neither has finished to write a marker.
+
+**Markers key on the base group**, so a subscription's main and retry consumers —
+different groups, different streams — share one namespace and `dedupId`
+(`oid ?? id`) matches across the hop. That sharing is the point: the redelivery
+most worth catching is a message handled on the main stream arriving again via
+retry.
+
+**`dedupeTtlMs` below the retry window warns at registration** (#29). DECISIONS #4
+named the footgun and every input is already on the subscription, so
+`retryWindowMs` computes it: every attempt's escalated threshold, jitter at
+maximum, one scan interval each. `maxRetries: null` is infinite and gets its own
+message rather than an impossible demand.
+
+**A test I wrote against the wrong model.** The first version of the
+ack-that-never-landed test used `XCLAIM` to hand a pending entry to a second
+consumer, and timed out: the loops read with `>`, which never returns a PEL
+entry. Every redelivery in donkeyq is a *new* entry stamped with `oid`, which the
+reclaimer's Lua produces. The rewritten tests write that stamped copy, and the
+contrast is the assertion worth having — the same redelivery runs the handler
+twice with dedupe off and once with it on.
+
+### 2026-08-03 — `rc` parity between the codec and the Lua
+
+The last correctness item from the M1–M5 review, closed before the CLI lands on
+top of it (DECISIONS #30). 282 tests green.
+
+`rc` is now **a non-negative integer string, or 0**, on both sides. The codec's
+pattern loses its `-?`; `reclaim.lua` gets a `parse_rc` on
+`string.match(raw, '^%d+$')` in place of a bare `tonumber`.
+
+The bug was that junk which *failed* to parse was repaired and junk which
+*parsed* was trusted. `"-5"` is a valid integer, so it went through untouched —
+and then `rc + 1` climbs from below zero, never crosses `maxRetries`, and the
+message retries forever instead of dead-lettering. `maxRetries` silently stopped
+applying, with nothing in the logs to connect the two.
+
+**Matching the pattern rather than clamping the number is the whole point.**
+`tonumber` also accepts `" 3"`, `"0x10"` and `"1e3"`, every one of which the
+codec turns into 0, so a clamp would have fixed the negative and left three more
+disagreements behind. Lua's `%d` is `[0-9]`, the same class as JS's `\d`, so the
+two now accept precisely the same strings — and both sides have a test naming all
+six cases.
+
+**The tests were checked against the old behaviour rather than assumed.**
+Weakening `parse_rc` back to `tonumber` fails all seven of the new integration
+tests, which is the only way to know a regression guard actually guards
+something.

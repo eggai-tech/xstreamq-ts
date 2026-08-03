@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { effectiveIdleMs } from '../../src/reclaimer.js';
+import { effectiveIdleMs, retryWindowMs } from '../../src/reclaimer.js';
 
 const base = { minIdleMs: 30_000, backoffMultiplier: 1, backoffMaxMs: undefined, backoffJitter: 0 };
 
@@ -100,5 +100,39 @@ describe('runaway escalation', () => {
     const config = { ...base, backoffMultiplier: 10, backoffMaxMs: 300_000 };
 
     expect(effectiveIdleMs(config, 400)).toBe(300_000);
+  });
+});
+
+// What a dedupeTtlMs has to outlive. A marker that expires first stops
+// deduplicating exactly the late redelivery it was set for, and the failure is
+// invisible — the subscription keeps working, just occasionally twice.
+describe('the retry window', () => {
+  const window = { ...base, intervalMs: 15_000, maxRetries: 2 };
+
+  it('sums every attempt, plus a scan interval each', () => {
+    // 3 attempts (rc 0, 1, 2) at 30s idle + 15s scan latency.
+    expect(retryWindowMs(window)).toBe(3 * 45_000);
+  });
+
+  it('grows with the backoff curve', () => {
+    const escalating = retryWindowMs({ ...window, backoffMultiplier: 2 });
+
+    // 30 + 60 + 120, plus 3 scan intervals.
+    expect(escalating).toBe(210_000 + 45_000);
+    expect(escalating).toBeGreaterThan(retryWindowMs(window));
+  });
+
+  it('takes jitter at its maximum, because this is a bound', () => {
+    expect(retryWindowMs({ ...window, backoffJitter: 0.5 })).toBe(3 * (45_000 + 15_000));
+  });
+
+  it('is longer with more retries', () => {
+    expect(retryWindowMs({ ...window, maxRetries: 10 })).toBeGreaterThan(retryWindowMs(window));
+  });
+
+  // No finite TTL covers unlimited retries, and the caller has to be told rather
+  // than handed a number that looks sufficient.
+  it('is infinite for unlimited retries', () => {
+    expect(retryWindowMs({ ...window, maxRetries: undefined })).toBe(Infinity);
   });
 });

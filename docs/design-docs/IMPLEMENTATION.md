@@ -108,10 +108,17 @@ non-resilient connection. That structural guarantee is the point of
 
 ### H7. Three things in `reclaim.lua` look like bugs and are not
 
-- A missing or non-numeric `rc` is treated as `0`, **not** as poison. The envelope
+- An unusable `rc` is treated as `0`, **not** as poison. The envelope
   is an open contract; a foreign producer may write a bare `{b=...}` entry, and
   the codec defaults `rc` to 0. If Lua disagreed, the first handler failure would
   skip every retry (straight to DLQ) or, with unlimited retries, ack-and-drop.
+
+  "Unusable" is defined by a pattern, not by `tonumber`: **`rc` is a non-negative
+  integer string or it is 0** (DECISIONS #30). `parse_rc` matches `^%d+$`, which
+  accepts exactly what the codec's `/^\d+$/` accepts. A bare `tonumber` would
+  take negatives, whitespace padding, hex and exponents that the codec turns into
+  0 — and a negative is the expensive one, since `rc + 1` climbing from below
+  zero never crosses `max_retries` and the message is never dead-lettered.
 - Only a missing **`b`** is poison.
 - The DLQ `XADD` passes `cap = -1` unconditionally. The DLQ is never trimmed,
   regardless of `retryMaxLen`.
@@ -158,6 +165,34 @@ into the unhandled rejection it exists to prevent, taking the process down on a
 failure donkeyq had already contained. The `logger.error` call in both crash
 handlers is wrapped in its own `try`/`catch`. Everywhere else a throwing logger
 is the user's bug and is allowed to behave like any other error.
+
+### H13. Dedupe: marker after the handler, before the ack — both halves matter
+
+The ordering is the whole design, and each half rules out a different bug.
+
+- **After the handler.** A marker written first is a *claim*: crash mid-handler
+  and the redelivery finds it, skips, and acks work that never happened. Silent
+  loss, which is the one thing this library will not do.
+- **Before the ack.** The gap between them is the window dedupe actually closes —
+  a handler that completed but whose ack did not land leaves a fully processed
+  message in the PEL for the reclaimer to retry in good faith.
+
+Two consequences to hold on to. **It is not a lock**: two copies in flight
+simultaneously both run, because neither has finished to write a marker.
+And **the marker is an optimisation**, so a failed write logs and acks anyway —
+refusing to ack would manufacture a certain duplicate to avoid a possible one.
+A failed *check* is treated as "not seen", for the same reason in the other
+direction.
+
+Redeliveries always arrive as a **new entry stamped with `oid`**, never as the
+same entry again: the loops read with `>`, which does not return PEL entries. So
+the marker keys on `Message.dedupId` (`oid ?? id`), and any test that simulates a
+redelivery has to write a stamped copy — an `XCLAIM` alone will never reach a
+handler.
+
+A skipped duplicate **must still be acked**. Left pending it would be reclaimed,
+retried and eventually dead-lettered, turning a successfully processed message
+into a dead letter.
 
 ## Test plan
 
