@@ -89,6 +89,20 @@ const OPTIONS = {
   version: { type: 'boolean', default: false },
 } as const;
 
+/** The `dlq` subcommands, named once so the error message cannot drift from them. */
+const DLQ_SUBCOMMANDS = ['ls', 'redrive', 'purge'] as const;
+
+/**
+ * The invocations this CLI accepts, as data.
+ *
+ * `--help` is the reference and lives in `USAGE` above; this is the same surface
+ * in a form a test can check the README against, so the examples in the docs
+ * cannot quietly stop being real commands.
+ */
+export const KNOWN_COMMANDS: readonly string[] = ['ls', 'depth', 'pending', 'peek', 'compact', 'health', 'dlq'];
+export const KNOWN_DLQ_SUBCOMMANDS: readonly string[] = DLQ_SUBCOMMANDS;
+export const KNOWN_OPTIONS: readonly string[] = Object.keys(OPTIONS);
+
 /** A message meant for the user, not a stack trace. */
 class UsageError extends Error {}
 
@@ -302,7 +316,7 @@ const commands: Record<string, (ctx: Context) => Promise<number>> = {
       }
 
       default:
-        throw new UsageError(`unknown dlq subcommand '${subcommand ?? ''}'; expected ls, redrive or purge`);
+        throw new UsageError(`unknown dlq subcommand '${subcommand ?? ''}'; expected ${DLQ_SUBCOMMANDS.join(', ')}`);
     }
   },
 };

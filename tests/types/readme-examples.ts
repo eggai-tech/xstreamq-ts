@@ -67,3 +67,23 @@ export const opsSurface = async (id: string): Promise<void> => {
   await dq.registered();
   await dq.healthy();
 };
+
+// The retries snippet, which had `maxRetries: -1` documented as "retry forever"
+// when -1 is rejected at registration and `null` is the way to say it.
+export const retriesSnippet = async (): Promise<void> => {
+  await dq.subscribe('orders', () => undefined, {
+    group: 'order-service',
+    retryOnIdleMs: 30_000,
+    maxRetries: 5,
+    backoffMultiplier: 2,
+    backoffMaxMs: 300_000,
+    onDlq: async (body, originalId, count) => void [body, originalId, count],
+  });
+
+  await dq.subscribe('orders-forever', () => undefined, {
+    group: 'order-service',
+    retryOnIdleMs: 30_000,
+    maxRetries: null, // the documented way to retry forever
+    dedupeTtlMs: 86_400_000,
+  });
+};

@@ -7,11 +7,29 @@
 > redrive, dedupe, inspection and the CLI. The version is 0.x while the API
 > settles in real use; the semantics are the part that will not move.
 
+## ✨ What you get
+
+- 📦 **Zero runtime dependencies.** Not "only a few" — literally none. `ioredis` is a peer you almost certainly already have. Under 80 kB packed, CLI included.
+- 🔒 **A real visibility timeout.** One consumer owns a message for `retryOnIdleMs`. Miss the window and another worker picks it up — the SQS bargain, on the Redis you already run.
+- ⚛️ **Atomic redelivery.** Every move is one server-side Lua script: copy forward, ack behind, indivisibly. No crash window where a message sits in both places, or neither.
+- ♻️ **Retries that actually back off.** Exponential escalation, a cap, and jitter applied *after* the cap — so a recovering cohort spreads out instead of stampeding your database together.
+- 💀 **A dead-letter queue that keeps things.** Never trimmed, no TTL, no cap. Undecodable messages stay readable, `redrive` puts them back atomically, and `purge` is the only thing that ever deletes.
+- 🎯 **Typed bodies, inferred.** Zod, Valibot, ArkType — any [Standard Schema](https://standardschema.dev). `msg.body` is typed *from the schema*, so your types can't drift from your validator.
+- 🧰 **An ops CLI in the box.** `donkeyq depth`, `peek`, `dlq ls / redrive / purge`, `compact`, `health` — human-readable or `--json`, no extra install.
+- 🛑 **Graceful shutdown.** Drains in-flight handlers, hands them an `AbortSignal`, and interrupts blocked reads rather than waiting them out.
+- 🩺 **Health you can wire to a probe.** `healthy()` checks the connection *and* every background loop — a consume loop that died silently is exactly what it exists to catch.
+- 🧪 **300+ tests, against a real Redis.** The whole suite runs on Node 20/22/24 and on both ioredis majors, and the Lua scripts are tested as the correctness core they are.
+
+**And what you don't get** — stated up front, because a reliability library that oversells is worse than one that doesn't exist. 
+- This is **at-least-once, not exactly-once**: handlers must be idempotent (ideally)
+- A handler that overruns the drain timeout **cannot be cancelled** (JavaScript can't). 
+- **Retries are opt-in** — no `retryOnIdleMs`, no visibility timeout. - And it's built for a few thousand messages a day up to a few hundred a second on one Redis. Past that, buy a real broker.
+
+Each of those has its own section below. None of them is a footnote.
+
 ## Why
 
-If you already run Redis, a "queue" is four Redis primitives and one background loop away — a stream, a consumer group, the pending-entries list, and `XACK`. donkeyq owns that path and the reliability semantics around it so you don't have to stand up another piece of infrastructure.
-
-It is aimed at a few thousand messages a day up to a few hundred a second on a single Redis instance. Past that, buy a real broker.
+If you already run Redis, a decent "queue" is four Redis primitives and one background loop away — a stream, a consumer group, the pending-entries list, and `XACK`. The primitives are the easy part; the reliability semantics around them are not, and that is what donkeyq owns so you don't stand up another piece of infrastructure to get them.
 
 ## Install
 
@@ -19,7 +37,7 @@ It is aimed at a few thousand messages a day up to a few hundred a second on a s
 npm install donkeyq ioredis
 ```
 
-`ioredis` is a peer dependency — most projects already have one, and donkeyq can reuse the client you have already configured for TLS or sentinel. Nothing else: donkeyq has **no runtime dependencies of its own**, CLI included.
+`ioredis` is a peer dependency — the assumption is that most projects already have one, and donkeyq can reuse the client you have already configured for TLS or sentinel. Nothing else: donkeyq has **no runtime dependencies of its own**, CLI included.
 
 The ops CLI ships in the same package, so it needs no separate install:
 
@@ -72,6 +90,58 @@ That is the whole basis of at-least-once delivery: a failed message stays put in
 
 The reclaimer's redelivery is a single server-side Lua script, so the "copy to the retry stream" and "ack on the source" steps cannot be torn apart by a crash. There is no window in which a message exists in both places.
 
+### One message's journey
+
+```
+                       publish()
+                           │
+                           ▼
+             ┌───────────────────────────┐
+             │         {orders}          │  the queue
+             └─────────────┬─────────────┘
+                           │  XREADGROUP >
+                           ▼
+             ┌───────────────────────────┐
+             │    PEL · group "svc"      │  in flight — delivered to
+             │    delivered, un-acked    │  exactly one consumer in
+             └───┬───────────────────┬───┘  the group
+    handler      │                   │   handler throws, or the
+    returns      ▼                   │   worker dies → no XACK,
+               XACK ✓                │   so it just stays put
+               done                  │
+                                     │   ...idle > retryOnIdleMs...
+                                     ▼
+                        ┌─────────────────────────┐
+                        │       reclaim.lua       │  XADD + XACK as
+                        │  ONE indivisible step   │  one atomic op
+                        └────┬───────────────┬────┘
+        rc + 1 <= maxRetries │               │ rc + 1 > maxRetries
+                             ▼               ▼
+        ┌─────────────────────────┐   ┌─────────────────────────┐
+        │   {orders}.svc.retry    │   │     {orders}.svc.dlq    │
+        │   rc + 1, oid stamped   │   │   NEVER trimmed, no TTL │
+        └────────────┬────────────┘   └────────────┬────────────┘
+                     │ XREADGROUP >                │
+                     ▼                             │  waits for a human:
+        ┌─────────────────────────┐                │
+        │  PEL · "svc-retry"      │                │   dlqMessages()  inspect
+        │  the same handler       │                │   redrive()      put back
+        └────────────┬────────────┘                │   purge()        delete
+                     │
+                     │  fails again → reclaim.lua → back to the SAME retry
+                     └─ stream, rc + 1 each time, until rc > maxRetries → DLQ
+```
+
+**Everything below the pending list only exists if you set `retryOnIdleMs`** — see the warning just below. Without it a failed message stops at the PEL and stays there.
+
+Three things the picture is meant to make obvious:
+
+- **Nothing is ever deleted on the way through.** A message moves by being copied forward and acked behind, in one atomic step, so there is no moment where it is in neither place — or in both.
+- **The retry stream loops back to itself,** not to a `.retry.retry`. Every failed attempt bumps `rc` in the same place, so the retry chain never forks.
+- **The DLQ is a terminus, not a stage.** Nothing consumes it and nothing trims it. It stays exactly as it is until a human calls `redrive` or `purge`.
+
+Two shortcuts are not drawn, to keep the main path clear. An entry with **no body at all** — which only a foreign producer can create — skips the retry chain and goes straight to the DLQ, since no handler could ever process it. And `redrive` puts a dead letter back on `{orders}` as a **fresh publish**: `rc` reset to 0, no `oid`, a brand-new id.
+
 ### ⚠️ Retries are opt-in
 
 **A subscriber with no `retryOnIdleMs` has no visibility timeout at all.** There is no reclaimer for it, so a failed delivery sits in the pending list forever — not lost, but not retried either. This is deliberate (no retry config, no
@@ -80,15 +150,19 @@ background cost), and it is the sharpest default in the library. If you want "ne
 ## Retries, backoff, and the DLQ
 
 ```ts
-dq.subscribe('orders', handler, {
+await dq.subscribe('orders', handler, {
   group: 'order-service',
-  retryOnIdleMs: 30_000, // how long a message may sit un-acked before retry
-  maxRetries: 5, // then it goes to the DLQ (-1 = retry forever)
+  retryOnIdleMs: 30_000, // the visibility timeout — see below
+  maxRetries: 5, // then it goes to the DLQ (null = retry forever, no DLQ)
   backoffMultiplier: 2, // each attempt waits longer
   backoffMaxMs: 300_000, // capped, then jittered
   onDlq: async (body, originalId, count) => alert(body, originalId, count),
 });
 ```
+
+**`retryOnIdleMs` is the visibility timeout: how long one consumer gets to finish a message before another may take it.** Un-acked for longer than that and the message is redelivered — to any worker in the group, across every replica you run. Set it to how long you are willing to let a single attempt hold a message.
+
+Two things follow from that, and they are the same trade-off SQS makes. A handler slower than the timeout will see its message picked up elsewhere while it is still working, so set the timeout above your slowest realistic attempt — or use `dedupeTtlMs` so the second delivery is acked instead of re-run. And **retries are opt-in**: with no `retryOnIdleMs` there is no visibility timeout at all, so a failed message sits un-acked forever, neither retried nor dead-lettered.
 
 Retried messages move to `{orders}.<group>.retry`; dead letters land in `{orders}.<group>.dlq`. Both are per-group, so each subscriber has its own DLQ to inspect and redrive.
 
@@ -166,16 +240,20 @@ Only `purge` ever deletes a dead letter. A dead letter that cannot be republishe
 The same operations are available from the CLI, which ships in the same package:
 
 ```sh
-donkeyq depth orders order-service
-donkeyq peek orders --count 10
-donkeyq dlq ls orders order-service
-donkeyq dlq redrive orders order-service
-donkeyq dlq purge orders order-service --yes   # asks first without --yes
-donkeyq compact orders --json
+donkeyq ls                                      # every (stream, group) it knows
+donkeyq depth orders order-service              # stream, retry and DLQ sizes
+donkeyq pending orders order-service            # in flight, and which worker has it
+donkeyq peek orders --count 10                  # read without consuming
+donkeyq dlq ls orders order-service             # triage the dead letters
+donkeyq dlq redrive orders order-service        # put them all back
+donkeyq dlq purge orders order-service --yes    # asks first without --yes
+donkeyq compact orders --json                   # trim what everyone is done with
 donkeyq health                                  # exits 1 when unhealthy
 ```
 
 Point it at a server with `--url` or `$DONKEYQ_URL`. `--json` puts machine-readable output on stdout and keeps warnings on stderr.
+
+**`donkeyq --help` is the full reference** — every command, every flag, and what each one does. It is the source of truth; the list above is a taste of it.
 
 ## Operating Redis
 
