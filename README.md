@@ -2,11 +2,6 @@
 
 **A cheap SQS on Redis.** At-least-once delivery, a visibility timeout, retries with exponential backoff, and a dead-letter queue — built on Redis Streams consumer groups. For projects that already run Redis and don't want to operate a heavy SQS, Kafka, or RabbitMQ setup to have a simple queue.
 
-> **Status: 0.1.0, feature-complete.** Everything documented here is built and
-> tested — publish, consume, retries with backoff, dead-letter queues, atomic
-> redrive, dedupe, inspection and the CLI. The version is 0.x while the API
-> settles in real use; the semantics are the part that will not move.
-
 ## ✨ What you get
 
 - 📦 **Zero runtime dependencies.** Not "only a few" — literally none. `ioredis` is a peer you almost certainly already have. Under 80 kB packed, CLI included.
@@ -23,7 +18,8 @@
 **And what you don't get** — stated up front, because a reliability library that oversells is worse than one that doesn't exist. 
 - This is **at-least-once, not exactly-once**: handlers must be idempotent (ideally)
 - A handler that overruns the drain timeout **cannot be cancelled** (JavaScript can't). 
-- **Retries are opt-in** — no `retryOnIdleMs`, no visibility timeout. - And it's built for a few thousand messages a day up to a few hundred a second on one Redis. Past that, buy a real broker.
+- **Retries are opt-in** — no `retryOnIdleMs`, no visibility timeout. 
+- And it's built for a few thousand messages a day up to a few hundred a second on one Redis. Past that, buy a real broker.
 
 Each of those has its own section below. None of them is a footnote.
 
