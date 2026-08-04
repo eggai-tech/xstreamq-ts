@@ -4,7 +4,10 @@ import tseslint from 'typescript-eslint';
 import { defineConfig, globalIgnores } from 'eslint/config';
 
 export default defineConfig([
-  globalIgnores(['dist/**', 'coverage/**', 'src/lua.generated.ts']),
+  // loadtest/ is a separate JVM project with a small TS harness beside it. It is
+  // not part of the published package and is not in tsconfig's include, so the
+  // type-aware rules here have nothing to work with.
+  globalIgnores(['dist/**', 'coverage/**', 'src/lua.generated.ts', 'loadtest/**']),
   { files: ['**/*.{js,mjs,cjs,ts}'], plugins: { js }, extends: ['js/recommended'] },
   { files: ['**/*.{js,mjs,cjs,ts}'], languageOptions: { globals: globals.node } },
   tseslint.configs.recommended,

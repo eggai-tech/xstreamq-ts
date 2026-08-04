@@ -2,6 +2,10 @@ node_modules/
 dist/
 coverage/
 
+# loadtest/ is a Gradle project; its build output and run reports are disposable
+loadtest/build/
+loadtest/.gradle/
+
 npm-debug.log*
 *.tsbuildinfo
 .DS_Store

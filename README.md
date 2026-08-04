@@ -14,18 +14,19 @@
 - 🛑 **Graceful shutdown.** Drains in-flight handlers, hands them an `AbortSignal`, and interrupts blocked reads rather than waiting them out.
 - 🩺 **Health you can wire to a probe.** `healthy()` checks the connection *and* every background loop — a consume loop that died silently is exactly what it exists to catch.
 - 🧪 **300+ tests, against a real Redis.** The whole suite runs on Node 20/22/24 and on both ioredis majors, and the Lua scripts are tested as the correctness core they are.
+- 💣 **Survives having its workers killed.** 200,000 messages with a consumer SIGKILLed every 400ms — 102 hard kills, [zero loss](#load-and-chaos-testing). The load harness is a Kotlin producer that writes the envelope itself, so it tests the published contract rather than the library against itself.
 
 **And what you don't get** — stated up front, because a reliability library that oversells is worse than one that doesn't exist. 
 - This is **at-least-once, not exactly-once**: handlers must be idempotent (ideally)
 - A handler that overruns the drain timeout **cannot be cancelled** (JavaScript can't). 
 - **Retries are opt-in** — no `retryOnIdleMs`, no visibility timeout. 
-- And it's built for a few thousand messages a day up to a few hundred a second on one Redis. Past that, buy a real broker.
+- And it's built for a few hundred thousand messages a day up to **a few thousand a second** on one Redis — [measured](#load-and-chaos-testing) at ~8,000/s sustained with a trivial handler, though a handler doing real work will bind long before donkeyq does. Past that, buy a real broker.
 
 Each of those has its own section below. None of them is a footnote.
 
 ## Why
 
-If you already run Redis, a decent "queue" is four Redis primitives and one background loop away — a stream, a consumer group, the pending-entries list, and `XACK`. The primitives are the easy part; the reliability semantics around them are not, and that is what donkeyq owns so you don't stand up another piece of infrastructure to get them.
+If you already run Redis, a decent "queue" is four Redis primitives and one background loop away — a stream, a consumer group, the pending-entries list, and `XACK`. The primitives are the easy part; the reliability semantics around them are not, and that is what donkeyq owns so you don't stand up another piece of infrastructure to get them. donkeyq is built on the main premise that - things will fail or go wrong in production, so resilience and safety are the core principles.
 
 ## Install
 
@@ -258,6 +259,40 @@ donkeyq's no-loss guarantees assume Redis itself doesn't lose data:
 - **AOF on**, `appendfsync everysec`
 - ideally a **replica** for failover
 - **idempotent handlers**
+
+## Load and chaos testing
+
+The 359 unit and integration tests say the logic is right. They do not say what happens at 40,000 messages a second while workers are being killed. [`loadtest/`](loadtest/) does.
+
+It is a **Kotlin** load generator on JDK virtual threads publishing straight to Redis, with the real TypeScript library consuming, and a supervisor that SIGKILLs consumer processes on a timer. The producer deliberately does not import donkeyq — it reimplements the envelope from the [open contract](src/envelope.ts) documented above, so a disagreement between the two shows up as a failed run instead of two sides agreeing on the same bug.
+
+### Throughput
+
+One Redis container, 12-core box, 128-byte bodies, loopback, **a handler that does nothing**.
+
+| | |
+|---|---|
+| publish ceiling | **~44,000 msg/s**, flat above 64 connections |
+| drain ceiling (nothing publishing) | ~14,000 msg/s across 8 worker processes |
+| **sustained end-to-end** | **~8,000 msg/s**, p50 <1ms, p99 290ms, no backlog |
+| 10,000 msg/s | marginal — a steady ~1.2s of lag |
+| 12,000 msg/s | consumers fall behind, ~4s of lag, drains after the burst |
+
+Publishing is bounded by Redis being single-threaded, and the sweep shows it cleanly: going from 64 to 256 connections leaves throughput flat at ~44k/s while p50 round-trip climbs 1.35ms → 5.69ms. Past the saturation point more connections buy latency, not capacity.
+
+Take the consume numbers as a **floor**: they include an extra Redis round trip per message that the harness itself adds for kill-safe accounting, and a real handler doing real work will be the limit long before donkeyq is.
+
+### What the chaos runs establish
+
+**Nothing is lost when workers die.** 200,000 messages, 6 consumer processes, one SIGKILLed every 400ms — **102 hard kills, zero loss**. The retry stream held 6,292 reclaims against only 4,065 injected handler failures, so 2,227 messages were orphaned mid-flight and every one came back via the visibility timeout.
+
+**At-least-once has a measured price.** Of those kill-orphaned messages, **1.44%** ran their handler twice — killed in the window between the handler returning and `XACK` landing. Turning on `dedupeTtlMs` halves that to **0.69%**, and the reason it only halves it is worth knowing: the marker is written *after* the handler and is itself a round trip, so it closes the marker→ack window and leaves the handler→marker window open. `dedupeTtlMs` narrows duplicate delivery. It does not remove it, and nothing here can.
+
+**Restarts spend the same retry budget as failures.** donkeyq cannot distinguish "the handler failed" from "the worker died" — both are an un-acked entry going idle, and both cost one retry. With `maxRetries: 1`, **zero injected failures**, and a kill every 250ms, two messages were dead-lettered having never once had their handler complete, both stamped `rc=2`. Nothing was lost — they are in the DLQ and `redrive` puts them back — but a flappy deployment plus a low `maxRetries` will dead-letter healthy messages.
+
+**Retry routing is exact.** At a 25% failure rate with `maxRetries: 3`, a message must fail four times to be dead-lettered: `0.25⁴ × 200,000 = 781` expected, **799 observed** — about 0.6σ. Every dead letter carried `rc=4` and a stamped `oid`.
+
+Running it, and the full method and caveats, are in [loadtest/README.md](loadtest/README.md).
 
 ## Development
 
