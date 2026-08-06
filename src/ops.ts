@@ -7,7 +7,7 @@
  * dead letter, and an entry that cannot be redriven is left exactly where it is
  * and reported, never deleted-and-called-done.
  *
- * They live in their own module rather than on `DonkeyQ` because the interesting
+ * They live in their own module rather than on `XStreamQ` because the interesting
  * parts — `compactStream`'s floor computation, `redriveAll`'s pagination over a
  * shrinking stream — are real algorithms worth testing against a client rather
  * than a whole started queue. `client.ts` keeps the public methods as thin
@@ -20,7 +20,7 @@
 
 import { isNoGroup, isNoSuchKey, type ScriptedRedis } from './connection.js';
 import { decodeLenient, type Message } from './envelope.js';
-import { DonkeyQError, UnredrivableError } from './errors.js';
+import { XStreamQError, UnredrivableError } from './errors.js';
 import { compareIds, fieldsToObject, pairsToObject, successorId, type RawEntry } from './replies.js';
 
 /** How many entries one page of a redrive or compaction scan fetches. */
@@ -81,7 +81,7 @@ export const pendingSummary = async (client: ScriptedRedis, key: string, group: 
     reply = await client.xpending(key, group);
   } catch (error) {
     if (isNoGroup(error)) {
-      throw new DonkeyQError(`no consumer group '${group}' on ${key}`, { cause: error });
+      throw new XStreamQError(`no consumer group '${group}' on ${key}`, { cause: error });
     }
     throw error;
   }
@@ -245,7 +245,7 @@ export const redriveOne = async (
   sourceKey: string,
   id: string,
 ): Promise<RedriveOutcome> => {
-  const [status, newId] = await client.donkeyqRedrive(dlqKey, sourceKey, id);
+  const [status, newId] = await client.xstreamqRedrive(dlqKey, sourceKey, id);
 
   if (status === 'ok' && newId !== undefined) return { status: 'ok', id, newId };
   if (status === 'poison') return { status: 'unredrivable', id };

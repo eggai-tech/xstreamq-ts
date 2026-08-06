@@ -31,7 +31,7 @@ describe('ok / err', () => {
 });
 
 // A module that exports `then` makes its own namespace object a thenable, so
-// `await import('donkeyq')` calls it as then(resolve, reject) and never settles
+// `await import('xstreamq')` calls it as then(resolve, reject) and never settles
 // — every importer hangs, including the test runner. Cheap to reintroduce by
 // renaming andThen back, so it is worth asserting.
 describe('module shape', () => {

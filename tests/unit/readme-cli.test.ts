@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { KNOWN_COMMANDS, KNOWN_DLQ_SUBCOMMANDS, KNOWN_OPTIONS } from '../../src/cli.js';
 
 /**
- * Every `donkeyq …` line in the README has to be a real invocation.
+ * Every `xstreamq …` line in the README has to be a real invocation.
  *
  * `--help` is the CLI's reference and the only place the full surface is
  * written out; the README carries a sample. A sample is exactly the thing that
@@ -21,7 +21,7 @@ const README = readFileSync(new URL('../../README.md', import.meta.url), 'utf8')
 const documentedCommands = (): string[][] =>
   README.split('\n')
     .map((line) => line.trim())
-    .filter((line) => line.startsWith('donkeyq '))
+    .filter((line) => line.startsWith('xstreamq '))
     // Strip the trailing `# explanatory comment` some examples carry.
     .map((line) => line.replace(/\s+#.*$/, ''))
     .map((line) => line.split(/\s+/).slice(1));
@@ -33,7 +33,7 @@ describe('the CLI examples in the README', () => {
   });
 
   it.each(documentedCommands().map((argv) => [argv.join(' '), argv] as const))(
-    'donkeyq %s is a real invocation',
+    'xstreamq %s is a real invocation',
     (_label, argv) => {
       const [command, ...rest] = argv;
 
@@ -53,7 +53,7 @@ describe('the CLI examples in the README', () => {
 describe('the README points at the reference', () => {
   // The CLI is self-documenting, but only for someone who knows to ask.
   it('tells the reader that --help exists', () => {
-    expect(README).toMatch(/donkeyq --help/);
+    expect(README).toMatch(/xstreamq --help/);
   });
 
   it('shows every command at least once', () => {

@@ -16,7 +16,7 @@ jobs:
         node-version: ['20', '22', '24']
 
     env:
-      DONKEYQ_TEST_REDIS_URL: redis://localhost:6399
+      XSTREAMQ_TEST_REDIS_URL: redis://localhost:6399
 
     steps:
       - uses: actions/checkout@v4
@@ -73,7 +73,7 @@ jobs:
     runs-on: ubuntu-latest
 
     env:
-      DONKEYQ_TEST_REDIS_URL: redis://localhost:6399
+      XSTREAMQ_TEST_REDIS_URL: redis://localhost:6399
 
     steps:
       - uses: actions/checkout@v4

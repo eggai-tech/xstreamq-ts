@@ -4,7 +4,7 @@
  * Deliberately a *process*, not a thread or a task, because chaos mode kills it
  * with SIGKILL and there has to be nothing left running. It holds no accounting
  * state of its own: every outcome goes straight to the Redis ledger, so being
- * killed loses nothing but the work in flight (which is the point — donkeyq's
+ * killed loses nothing but the work in flight (which is the point — xstreamq's
  * visibility timeout is supposed to notice and redeliver it).
  *
  * Normally launched by `supervisor.ts`, which owns the run. Running it directly
@@ -15,7 +15,7 @@
 
 import { Redis } from 'ioredis';
 
-import { DonkeyQ, silentLogger } from '../../src/index.js';
+import { XStreamQ, silentLogger } from '../../src/index.js';
 import { WorkerLedger } from './ledger.js';
 
 export interface WorkerConfig {
@@ -73,14 +73,14 @@ const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
   });
 
 export const runWorker = async (config: WorkerConfig): Promise<void> => {
-  // A second connection, separate from donkeyq's own. Auto-pipelining is what
+  // A second connection, separate from xstreamq's own. Auto-pipelining is what
   // collapses each delivery's ledger writes into a single round trip.
   const ledgerRedis = new Redis(config.redis, { enableAutoPipelining: true, maxRetriesPerRequest: null });
   const ledger = new WorkerLedger(ledgerRedis);
 
   // silentLogger because a run injects tens of thousands of *expected* handler
   // failures; logging each would cost more than the work being measured.
-  const client = new DonkeyQ({ url: config.redis, logger: silentLogger });
+  const client = new XStreamQ({ url: config.redis, logger: silentLogger });
 
   await client.subscribe(
     config.stream,
@@ -100,7 +100,7 @@ export const runWorker = async (config: WorkerConfig): Promise<void> => {
         throw new Error('injected failure');
       }
 
-      // Recorded before returning, and therefore before donkeyq acks. A kill
+      // Recorded before returning, and therefore before xstreamq acks. A kill
       // landing in the gap between the two is precisely what produces a
       // duplicate, and this ordering is what lets the ledger see it as one.
       await ledger.success(seq, latencyMs);

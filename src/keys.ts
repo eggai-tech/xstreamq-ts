@@ -41,7 +41,7 @@ export const dedupeKey = (stream: string, group: string, dedupId: string): strin
   `${dedupePrefix(stream, group)}${dedupId}`;
 
 /** The set every known (stream, group) is registered in, so ops can enumerate without SCAN. */
-export const REGISTRY_KEY = 'donkeyq:registry';
+export const REGISTRY_KEY = 'xstreamq:registry';
 
 /** One (stream, group) pair, as recorded in the registry set. */
 export interface RegistryEntry {
@@ -68,7 +68,7 @@ export const registryMember = ({ stream, group }: RegistryEntry): string => JSON
  * Decode a registry member, or `undefined` if it is not one.
  *
  * Unrecognised members are skipped rather than fatal: the set is shared,
- * long-lived, and written by whatever donkeyq version happened to be deployed —
+ * long-lived, and written by whatever xstreamq version happened to be deployed —
  * one stale row must not make the whole listing unreadable.
  */
 export const parseRegistryMember = (member: string): RegistryEntry | undefined => {

@@ -6,7 +6,7 @@ Next steps and open questions **only**. Settled calls go to
 
 ## Where we are
 
-**Shipped.** [`donkeyq@0.1.0`](https://www.npmjs.com/package/donkeyq) is on npm —
+**Shipped.** [`xstreamq@0.1.0`](https://www.npmjs.com/package/xstreamq) is on npm —
 zero runtime dependencies, 359 tests, ESM + CJS + the CLI. M1–M9 are all closed;
 see [PROGRESS](../design-docs/PROGRESS.md).
 
@@ -48,11 +48,11 @@ Nothing is owed. These are the candidates, in the order I'd pick them up:
    now unblocked (DECISIONS #15 always meant to end here).
 
 1. **The multi-process competing-consumers test.** The one claim resting on
-   Redis's guarantee rather than on our own suite: two donkeyq processes against
+   Redis's guarantee rather than on our own suite: two xstreamq processes against
    one Redis on one group, proving no message is delivered twice and none is
    lost. Worth more than a throughput suite (IMPLEMENTATION, "Test plan").
 2. **v2, already scoped in [DESIGN](../design-docs/DESIGN.md#roadmap):** a
-   mountable web dashboard — the `donkeyq:registry` set exists so it can
+   mountable web dashboard — the `xstreamq:registry` set exists so it can
    enumerate without `SCAN` — and scheduled/delayed delivery via a
    timestamp-scored ZSET plus a poller, which gives Sidekiq-style scheduled jobs
    and SQS-style delay queues from one mechanism.

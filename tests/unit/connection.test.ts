@@ -43,7 +43,7 @@ describe('logger seam', () => {
 
     consoleLogger.warn('something', { key: 1 });
 
-    expect(spy).toHaveBeenCalledWith('[donkeyq] something', { key: 1 });
+    expect(spy).toHaveBeenCalledWith('[xstreamq] something', { key: 1 });
     spy.mockRestore();
   });
 

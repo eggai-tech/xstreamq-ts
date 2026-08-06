@@ -2,7 +2,7 @@
  * The logger seam.
  *
  * A library must not install a global logger or write to the console by default,
- * but donkeyq genuinely has things worth reporting — a reclaim that hit a poison
+ * but xstreamq genuinely has things worth reporting — a reclaim that hit a poison
  * entry, a registry write that failed, a background loop that died. So the
  * interface is small, the default is silent, and the user plugs in whatever they
  * already run (pino, winston, console).
@@ -27,8 +27,8 @@ export const silentLogger: Logger = {
 
 /** A ready-made console logger, for when you just want to see what is happening. */
 export const consoleLogger: Logger = {
-  debug: (message, fields) => console.debug(`[donkeyq] ${message}`, fields ?? ''),
-  info: (message, fields) => console.info(`[donkeyq] ${message}`, fields ?? ''),
-  warn: (message, fields) => console.warn(`[donkeyq] ${message}`, fields ?? ''),
-  error: (message, fields) => console.error(`[donkeyq] ${message}`, fields ?? ''),
+  debug: (message, fields) => console.debug(`[xstreamq] ${message}`, fields ?? ''),
+  info: (message, fields) => console.info(`[xstreamq] ${message}`, fields ?? ''),
+  warn: (message, fields) => console.warn(`[xstreamq] ${message}`, fields ?? ''),
+  error: (message, fields) => console.error(`[xstreamq] ${message}`, fields ?? ''),
 };

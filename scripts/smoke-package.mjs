@@ -56,7 +56,7 @@ const promisedPaths = () => {
   return [...paths];
 };
 
-const workspace = mkdtempSync(join(tmpdir(), 'donkeyq-smoke-'));
+const workspace = mkdtempSync(join(tmpdir(), 'xstreamq-smoke-'));
 try {
   console.log(`packing ${pkg.name}@${pkg.version}`);
   const tarball = run('npm', ['pack', '--pack-destination', workspace, '--silent'], { cwd: root }).split('\n').pop();
@@ -84,7 +84,7 @@ try {
 
   check('import (ESM)', () => {
     const script = `import('${installed}/dist/index.js').then((m) => {
-      if (typeof m.DonkeyQ !== 'function') throw new Error('DonkeyQ is not exported');
+      if (typeof m.XStreamQ !== 'function') throw new Error('XStreamQ is not exported');
       if (m.version !== ${JSON.stringify(pkg.version)}) throw new Error('version mismatch: ' + m.version);
       process.stdout.write('ok');
     })`;
@@ -94,7 +94,7 @@ try {
 
   check('require (CJS)', () => {
     const script = `const m = require('${installed}/dist/index.cjs');
-      if (typeof m.DonkeyQ !== 'function') throw new Error('DonkeyQ is not exported');
+      if (typeof m.XStreamQ !== 'function') throw new Error('XStreamQ is not exported');
       if (m.version !== ${JSON.stringify(pkg.version)}) throw new Error('version mismatch: ' + m.version);
       process.stdout.write('ok');`;
     const out = run(process.execPath, ['-e', script], { cwd: installed });

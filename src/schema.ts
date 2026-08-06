@@ -7,7 +7,7 @@
  *
  * - A {@link Schema} is anything that can `dump` a value to a JSON-able form
  *   (for publish) and `load` a JSON value back into a typed object (for
- *   consume). That two-method seam is all the rest of donkeyq knows about.
+ *   consume). That two-method seam is all the rest of xstreamq knows about.
  * - {@link resolveSchema} turns whatever a user passed as `schema` into a
  *   {@link Schema}: any Standard Schema validator (Zod, Valibot, ArkType, …) or
  *   any object already implementing the seam.
@@ -17,14 +17,14 @@
  * body it can never accept.
  */
 
-import { DonkeyQError, ValidationError } from './errors.js';
+import { XStreamQError, ValidationError } from './errors.js';
 import { err, ok, type Awaitable, type Result } from './result.js';
 
 /**
  * The Standard Schema v1 interface, vendored.
  *
  * The spec is types-only and explicitly permits copying it into a library, so
- * inlining it keeps donkeyq's runtime dependency-free — which is part of the
+ * inlining it keeps xstreamq's runtime dependency-free — which is part of the
  * pitch (DECISIONS #17). The shape is frozen by the spec; it must stay
  * byte-compatible with https://standardschema.dev, not be "improved".
  */
@@ -147,7 +147,7 @@ const fromStandardSchema = <T>(spec: StandardSchemaV1<unknown, T>): Schema<T> =>
  * usage error, surfaced when the subscription is registered rather than on the
  * first message.
  */
-export const resolveSchema = <T>(spec: SchemaSpec<T> | undefined): Result<Schema<T> | undefined, DonkeyQError> => {
+export const resolveSchema = <T>(spec: SchemaSpec<T> | undefined): Result<Schema<T> | undefined, XStreamQError> => {
   if (spec === undefined) return ok(undefined);
 
   if (typeof spec === 'object' && spec !== null) {
@@ -156,7 +156,7 @@ export const resolveSchema = <T>(spec: SchemaSpec<T> | undefined): Result<Schema
   }
 
   return err(
-    new DonkeyQError(
+    new XStreamQError(
       'schema must be a Standard Schema validator (Zod, Valibot, ArkType, …) or an object ' +
         `exposing dump()/load(); got ${typeof spec}`,
     ),

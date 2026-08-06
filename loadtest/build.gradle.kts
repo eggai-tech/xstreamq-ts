@@ -32,7 +32,7 @@ tasks.withType<JavaCompile>().configureEach {
 }
 
 application {
-    mainClass.set("donkeyq.loadtest.MainKt")
+    mainClass.set("xstreamq.loadtest.MainKt")
     // -Djdk.tracePinnedThreads is gone in modern JDKs; the JFR event is the way now.
     applicationDefaultJvmArgs = listOf("-Xmx1g")
 }

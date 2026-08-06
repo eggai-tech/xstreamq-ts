@@ -31,7 +31,7 @@
 
 import type { Redis } from 'ioredis';
 
-const PREFIX = 'donkeyq:loadtest:';
+const PREFIX = 'xstreamq:loadtest:';
 
 export const KEYS = {
   seen: `${PREFIX}seen`,
@@ -63,7 +63,7 @@ export class WorkerLedger {
   /**
    * A delivery whose handler succeeded.
    *
-   * Called from *inside* the handler, so it lands before donkeyq acks. That
+   * Called from *inside* the handler, so it lands before xstreamq acks. That
    * ordering is what makes duplicate detection meaningful: a worker killed
    * between this write and the ack will have the message redelivered, and the
    * `setbit` will then come back 1.

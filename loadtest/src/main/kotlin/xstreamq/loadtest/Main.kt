@@ -1,4 +1,4 @@
-package donkeyq.loadtest
+package xstreamq.loadtest
 
 import org.apache.commons.pool2.impl.GenericObjectPoolConfig
 import redis.clients.jedis.Jedis
@@ -72,7 +72,7 @@ private fun banner(config: Config) {
     val runtime = Runtime.getRuntime()
     println(
         """
-        donkeyq load generator — Kotlin + virtual threads
+        xstreamq load generator — Kotlin + virtual threads
         ─────────────────────────────────────────────────────────────
           JDK              ${System.getProperty("java.version")} (${runtime.availableProcessors()} cores)
           Redis            ${config.redisUri}
@@ -206,7 +206,7 @@ private fun summarise(
 
     if (progress != null) {
         println()
-        println("  CONSUMER (TypeScript donkeyq)")
+        println("  CONSUMER (TypeScript xstreamq)")
         println("    delivered        ${progress.delivered.pretty()}  (includes redeliveries)")
         println("    succeeded        ${progress.succeeded.pretty()}")
         println("    failed attempts  ${progress.failedAttempts.pretty()}")

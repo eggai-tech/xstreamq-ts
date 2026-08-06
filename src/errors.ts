@@ -1,9 +1,9 @@
-/** The donkeyq error hierarchy. */
+/** The xstreamq error hierarchy. */
 
-export class DonkeyQError extends Error {
+export class XStreamQError extends Error {
   constructor(message: string, options?: { cause?: unknown }) {
     super(message, options);
-    this.name = 'DonkeyQError';
+    this.name = 'XStreamQError';
   }
 }
 
@@ -12,7 +12,7 @@ export class DonkeyQError extends Error {
  * BigInt, or anything else `JSON.stringify` refuses. Raised on publish, before
  * anything is written, so nothing lands in the stream half-encoded.
  */
-export class EncodeError extends DonkeyQError {
+export class EncodeError extends XStreamQError {
   constructor(message: string, options?: { cause?: unknown }) {
     super(message, options);
     this.name = 'EncodeError';
@@ -28,7 +28,7 @@ export class EncodeError extends DonkeyQError {
  * is configured) instead of crash-looping the handler. Read-only listings use
  * the lenient decoder and never see this.
  */
-export class DecodeError extends DonkeyQError {
+export class DecodeError extends XStreamQError {
   constructor(message: string, options?: { cause?: unknown }) {
     super(message, options);
     this.name = 'DecodeError';
@@ -42,7 +42,7 @@ export class DecodeError extends DonkeyQError {
  * will never validate must not be retried forever against a handler that cannot
  * accept it.
  */
-export class ValidationError extends DonkeyQError {
+export class ValidationError extends XStreamQError {
   readonly issues: readonly ValidationIssue[];
 
   constructor(message: string, options?: { cause?: unknown; issues?: readonly ValidationIssue[] }) {
@@ -66,7 +66,7 @@ export interface ValidationIssue {
  * needs to triage. Redrive refuses it and leaves it in the DLQ untouched
  * (deleting it would destroy the evidence); purge it explicitly once triaged.
  */
-export class UnredrivableError extends DonkeyQError {
+export class UnredrivableError extends XStreamQError {
   constructor(message: string, options?: { cause?: unknown }) {
     super(message, options);
     this.name = 'UnredrivableError';

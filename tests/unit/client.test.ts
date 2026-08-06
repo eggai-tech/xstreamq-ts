@@ -1,14 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Redis } from 'ioredis';
 
-import { DonkeyQ } from '../../src/client.js';
+import { XStreamQ } from '../../src/client.js';
 import { silentLogger, type Logger } from '../../src/logger.js';
 
 /**
  * A client that answers everything `start()` and a subscription need.
  *
  * `duplicate()` returns the same fake, which is fine here: these tests are about
- * what `DonkeyQ` does with the replies, not about the one-connection-per-loop
+ * what `XStreamQ` does with the replies, not about the one-connection-per-loop
  * topology (that has its own tests against a real Redis).
  */
 const fakeClient = (overrides: Record<string, unknown> = {}): Redis => {
@@ -50,7 +50,7 @@ const collectingLogger = (): { logger: Logger; warnings: string[] } => {
  * switch is off at registration rather than at 3am.
  */
 describe('retry options require retryOnIdleMs', () => {
-  const dq = (): DonkeyQ => new DonkeyQ();
+  const dq = (): XStreamQ => new XStreamQ();
 
   it.each([
     ['maxRetries', { maxRetries: 5 }],
@@ -90,7 +90,7 @@ describe('retry options require retryOnIdleMs', () => {
 });
 
 describe('retry option bounds', () => {
-  const dq = (): DonkeyQ => new DonkeyQ();
+  const dq = (): XStreamQ => new XStreamQ();
 
   it.each([
     ['retryOnIdleMs at 0', { retryOnIdleMs: 0 }, /retryOnIdleMs must be > 0/],
@@ -119,14 +119,14 @@ describe('retry option bounds', () => {
  *
  * Enumeration is an ops convenience; message delivery is the product. A registry
  * write that fails must not stop a subscription going live. The easy mistake is
- * a blanket `catch {}`, which would also swallow a genuine bug in donkeyq and
+ * a blanket `catch {}`, which would also swallow a genuine bug in xstreamq and
  * report the queue as fine.
  */
 describe('the registry write', () => {
   it('does not stop a subscription when Redis refuses it', async () => {
     const { logger, warnings } = collectingLogger();
     const sadd = vi.fn().mockRejectedValue(new Error('READONLY You can not write against a read only replica'));
-    const dq = new DonkeyQ({ redis: fakeClient({ sadd }), logger });
+    const dq = new XStreamQ({ redis: fakeClient({ sadd }), logger });
 
     await dq.subscribe('orders', () => undefined, { group: 'svc' });
     await expect(dq.start()).resolves.toBeUndefined();
@@ -143,7 +143,7 @@ describe('the registry write', () => {
   it('propagates a programmer error instead of swallowing it', async () => {
     const { logger, warnings } = collectingLogger();
     const sadd = vi.fn().mockRejectedValue(new TypeError('cannot read properties of undefined'));
-    const dq = new DonkeyQ({ redis: fakeClient({ sadd }), logger });
+    const dq = new XStreamQ({ redis: fakeClient({ sadd }), logger });
 
     await dq.subscribe('orders', () => undefined, { group: 'svc' });
 
@@ -154,7 +154,7 @@ describe('the registry write', () => {
 
   it('skips registry members it cannot parse', async () => {
     const smembers = vi.fn().mockResolvedValue(['not json', '{"stream":"orders","group":"svc"}', '{"stream":1}']);
-    const dq = new DonkeyQ({ redis: fakeClient({ smembers }) });
+    const dq = new XStreamQ({ redis: fakeClient({ smembers }) });
     await dq.start();
 
     expect(await dq.registered()).toEqual([{ stream: 'orders', group: 'svc' }]);
@@ -171,7 +171,7 @@ describe('health when Redis is unreachable', () => {
   it('reports the connection as unreachable and the queue as unhealthy', async () => {
     const { logger, warnings } = collectingLogger();
     const ping = vi.fn().mockRejectedValue(new Error('Connection is closed.'));
-    const dq = new DonkeyQ({ redis: fakeClient({ ping }), logger });
+    const dq = new XStreamQ({ redis: fakeClient({ ping }), logger });
     await dq.start();
 
     const report = await dq.health();
@@ -187,14 +187,14 @@ describe('health when Redis is unreachable', () => {
   });
 
   it('is unhealthy before start, with nothing to probe', async () => {
-    const report = await new DonkeyQ({ redis: fakeClient() }).health();
+    const report = await new XStreamQ({ redis: fakeClient() }).health();
 
     expect(report).toMatchObject({ healthy: false, running: false, redis: 'unreachable', reclaimer: 'none' });
     expect(report.consumers).toEqual([]);
   });
 
   it('is healthy with no subscriptions at all — a publisher-only client', async () => {
-    const dq = new DonkeyQ({ redis: fakeClient() });
+    const dq = new XStreamQ({ redis: fakeClient() });
     await dq.start();
 
     expect(await dq.healthy()).toBe(true);

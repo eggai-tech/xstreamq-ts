@@ -15,7 +15,7 @@ file being worked on.
 | `connection.ts` | the **one** factory that creates a Redis client; also script registration |
 | `consumer.ts` | one `XREADGROUP` loop per (stream, group). **The hardest file** — no cancellation |
 | `reclaimer.ts` | the PEL scan, backoff, and the atomic move |
-| `client.ts` | `DonkeyQ` — publish, subscribe, lifecycle; the public face of the ops surface |
+| `client.ts` | `XStreamQ` — publish, subscribe, lifecycle; the public face of the ops surface |
 | `ops.ts` | the ops algorithms — pending/lag, compaction, redrive, purge — over an explicit key |
 | `cli.ts` | the ops CLI — `run(argv, io)` returning an exit code, on `node:util`'s `parseArgs` |
 | `bin.ts` | the shebang wrapper: real streams, a real prompt, `process.exitCode` |
@@ -96,7 +96,7 @@ non-resilient connection. That structural guarantee is the point of
   The per-probe interval and count are **not** exposed and fall back to OS
   defaults. Accept it and document the difference: detection is on the order of a
   minute, versus the ~2h OS default with keepalive off.
-- ioredis has no `health_check_interval`, and donkeyq deliberately does not add
+- ioredis has no `health_check_interval`, and xstreamq deliberately does not add
   one (DECISIONS #20): a consumer's connection is parked in `XREADGROUP … BLOCK`,
   so a PING on that socket would queue *behind* the blocking read and could not
   probe anything the read is not already waiting on. `retryStrategy` plus
@@ -135,7 +135,7 @@ throws is caught and logged; it must never break the scan.
 ### H9. Consumer identity
 
 Build it from `os.hostname()` + `process.pid` + a module-level counter, so two
-`DonkeyQ` instances in one process do not collide on one PEL identity. It matters
+`XStreamQ` instances in one process do not collide on one PEL identity. It matters
 for PEL attribution and for competing consumers across replicas.
 
 ### H10. Registry writes are best-effort — but only for Redis errors
@@ -164,7 +164,7 @@ logs — through the **injectable logger seam**, which is user code.
 
 A user logger that throws therefore turns the one handler holding the rejection
 into the unhandled rejection it exists to prevent, taking the process down on a
-failure donkeyq had already contained. The `logger.error` call in both crash
+failure xstreamq had already contained. The `logger.error` call in both crash
 handlers is wrapped in its own `try`/`catch`. Everywhere else a throwing logger
 is the user's bug and is allowed to behave like any other error.
 
@@ -213,7 +213,7 @@ carry far more signal than others:
 5. **Redrive, health, validation, CLI.**
 
 Integration tests need a real Redis and skip when unreachable
-(`DONKEYQ_TEST_REDIS_URL`, default `redis://localhost:6399`).
+(`XSTREAMQ_TEST_REDIS_URL`, default `redis://localhost:6399`).
 
 **`tests/types/` are type-level tests, run by `tsc`, not by vitest.** They assert
 inference by assignment and assert the failures with `@ts-expect-error`, which
@@ -230,6 +230,6 @@ for the wrong reason:
   iterates the configs. Assert `loopCount > 0` before waiting on a loop, or a
   forgotten `add` passes vacuously.
 
-Worth having beyond the obvious: **two donkeyq processes against one Redis**,
+Worth having beyond the obvious: **two xstreamq processes against one Redis**,
 competing on the same group. The single-socket topology (H1) is what makes
 multi-connection behaviour under load worth proving.

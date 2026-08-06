@@ -2,7 +2,7 @@ import Redis from 'ioredis';
 
 // Integration tests need a real Redis and skip when it is unreachable.
 // `bun run redis:up` starts one on 6399.
-export const TEST_REDIS_URL = process.env['DONKEYQ_TEST_REDIS_URL'] ?? 'redis://localhost:6399';
+export const TEST_REDIS_URL = process.env['XSTREAMQ_TEST_REDIS_URL'] ?? 'redis://localhost:6399';
 
 /** A client that fails fast instead of retrying forever when Redis is down. */
 export const testClient = (): Redis =>
@@ -59,11 +59,11 @@ export const waitFor = async (
  * The registry is the exception: it is a fixed key, every `subscribe` writes to
  * it, and nothing expires — so without this it accumulates a catalogue of every
  * subscription every test run has ever made. Harmless to the suite, but it makes
- * `donkeyq ls` against the dev Redis unreadable, and it would make any future
+ * `xstreamq ls` against the dev Redis unreadable, and it would make any future
  * test that asserts on the whole set flaky.
  */
 export const clearRegistry = async (client: Redis): Promise<void> => {
-  await client.del('donkeyq:registry');
+  await client.del('xstreamq:registry');
 };
 
 /** The number of entries delivered to `group` but not yet acked (the PEL size). */

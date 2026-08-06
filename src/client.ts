@@ -1,16 +1,16 @@
 /**
- * The public `DonkeyQ` client: connect, publish, inspect, lifecycle.
+ * The public `XStreamQ` client: connect, publish, inspect, lifecycle.
  *
  * ```ts
- * const dq = new DonkeyQ({ url: 'redis://localhost:6379' });
+ * const dq = new XStreamQ({ url: 'redis://localhost:6379' });
  *
  * await dq.start();
  * await dq.publish('orders', { id: 1 });
  * await dq.stop();
  * ```
  *
- * **On errors.** Internally donkeyq works in Results (DECISIONS #16), but this is
- * the boundary: a public method rejects with a `DonkeyQError` rather than handing
+ * **On errors.** Internally xstreamq works in Results (DECISIONS #16), but this is
+ * the boundary: a public method rejects with an `XStreamQError` rather than handing
  * back a Result, because that is what `await` in a user's code expects. The
  * Result plumbing stays where it belongs — inside.
  */
@@ -21,7 +21,7 @@ import type { Redis, RedisOptions } from 'ioredis';
 import { createClient, duplicateForLoop, registerScripts, type ScriptedRedis } from './connection.js';
 import { Consumer, type DedupeOptions, type Handler } from './consumer.js';
 import { decodeLenient, encode, type EnvelopeFields, type Message } from './envelope.js';
-import { DonkeyQError } from './errors.js';
+import { XStreamQError } from './errors.js';
 import * as keys from './keys.js';
 import { silentLogger, type Logger } from './logger.js';
 import * as ops from './ops.js';
@@ -48,25 +48,25 @@ export const DEFAULT_DRAIN_TIMEOUT_MS = 30_000;
 /**
  * Stable for this process and unique across processes and hosts, so workers
  * sharing a group each claim a distinct consumer name — and so a distinct slice
- * of the PEL. The counter disambiguates two `DonkeyQ` instances *inside* one
+ * of the PEL. The counter disambiguates two `XStreamQ` instances *inside* one
  * process, which would otherwise collide on hostname-pid and share one consumer
  * identity.
  */
 let instanceCounter = 0;
 const nextInstanceId = (): string => `${os.hostname()}-${process.pid}-${instanceCounter++}`;
 
-export interface DonkeyQOptions {
-  /** Redis URL. Ignored when {@link DonkeyQOptions.redis} is given. */
+export interface XStreamQOptions {
+  /** Redis URL. Ignored when {@link XStreamQOptions.redis} is given. */
   url?: string;
   /**
    * An existing ioredis client to use instead of opening one.
    *
-   * donkeyq still `duplicate()`s it for every blocking loop — the head-of-line
+   * xstreamq still `duplicate()`s it for every blocking loop — the head-of-line
    * rule is not negotiable — and it does **not** close a client it did not
    * create.
    */
   redis?: Redis;
-  /** ioredis options layered over donkeyq's resilient defaults. */
+  /** ioredis options layered over xstreamq's resilient defaults. */
   redisOptions?: RedisOptions;
   /**
    * Approximate `MAXLEN ~` cap on retry streams. **Defaults to no trim.** A cap
@@ -174,7 +174,7 @@ export interface SubscribeOptions {
    * landed, which the reclaimer will otherwise retry in good faith.
    *
    * **Set it longer than your whole retry window**, or the marker expires before
-   * the last retry can be caught by it. donkeyq computes that window from your
+   * the last retry can be caught by it. xstreamq computes that window from your
    * retry settings and warns at registration if this is below it.
    *
    * Markers are shared between the main and retry consumers, keyed on
@@ -259,19 +259,21 @@ const isProgrammerError = (error: Error): boolean =>
 
 const validateSubscribeOptions = (options: SubscribeOptions): void => {
   if (typeof options.group !== 'string' || options.group.trim() === '') {
-    throw new DonkeyQError('subscribe requires a non-empty group');
+    throw new XStreamQError('subscribe requires a non-empty group');
   }
   if (options.blockMs !== undefined && options.blockMs <= 0) {
-    throw new DonkeyQError('blockMs must be > 0 (it is how long a read parks before looping)');
+    throw new XStreamQError('blockMs must be > 0 (it is how long a read parks before looping)');
   }
   if (options.count !== undefined && options.count <= 0) {
-    throw new DonkeyQError('count must be > 0 (it is how many entries one read may return)');
+    throw new XStreamQError('count must be > 0 (it is how many entries one read may return)');
   }
   if (options.startFrom !== undefined && options.startFrom !== '$' && options.startFrom !== '0') {
-    throw new DonkeyQError(`startFrom must be '$' (tail, the default) or '0' (head); got ${String(options.startFrom)}`);
+    throw new XStreamQError(
+      `startFrom must be '$' (tail, the default) or '0' (head); got ${String(options.startFrom)}`,
+    );
   }
   if (options.dedupeTtlMs !== undefined && options.dedupeTtlMs <= 0) {
-    throw new DonkeyQError(
+    throw new XStreamQError(
       'dedupeTtlMs must be > 0 (it is how long a processed message is remembered); omit it to disable dedupe',
     );
   }
@@ -315,25 +317,25 @@ const warnOnShortDedupeTtl = (options: SubscribeOptions, logger: Logger): void =
 
 const validateRetryOptions = (options: SubscribeOptions): void => {
   if (options.retryOnIdleMs !== undefined && options.retryOnIdleMs <= 0) {
-    throw new DonkeyQError(
+    throw new XStreamQError(
       'retryOnIdleMs must be > 0 (it is how long a delivery may sit un-acked before the ' +
         'reclaimer treats it as failed); omit it to disable retries entirely',
     );
   }
   if (options.reclaimIntervalMs !== undefined && options.reclaimIntervalMs <= 0) {
-    throw new DonkeyQError('reclaimIntervalMs must be > 0 (0 would busy-loop the reclaimer against Redis)');
+    throw new XStreamQError('reclaimIntervalMs must be > 0 (0 would busy-loop the reclaimer against Redis)');
   }
   if (options.maxRetries !== undefined && options.maxRetries !== null && options.maxRetries < 1) {
-    throw new DonkeyQError('maxRetries must be >= 1, or null for unlimited retries');
+    throw new XStreamQError('maxRetries must be >= 1, or null for unlimited retries');
   }
   if (options.backoffMultiplier !== undefined && options.backoffMultiplier < 1) {
-    throw new DonkeyQError(
+    throw new XStreamQError(
       'backoffMultiplier must be >= 1 (1 is a constant cadence; below 1 would retry a ' +
         'message faster the more it fails)',
     );
   }
   if (options.backoffJitter !== undefined && (options.backoffJitter < 0 || options.backoffJitter > 1)) {
-    throw new DonkeyQError('backoffJitter must be between 0 and 1');
+    throw new XStreamQError('backoffJitter must be between 0 and 1');
   }
 
   // Backoff and DLQ settings are meaningless without a visibility timeout, and
@@ -348,14 +350,14 @@ const validateRetryOptions = (options: SubscribeOptions): void => {
     options.reclaimIntervalMs !== undefined;
 
   if (retryTuning && options.retryOnIdleMs === undefined) {
-    throw new DonkeyQError(
+    throw new XStreamQError(
       'maxRetries / reclaimIntervalMs / backoff* / onDlq all require retryOnIdleMs — ' +
         'without it there is no reclaimer, so none of them would do anything',
     );
   }
 };
 
-export class DonkeyQ {
+export class XStreamQ {
   readonly #url: string;
   readonly #providedClient: Redis | undefined;
   readonly #redisOptions: RedisOptions | undefined;
@@ -371,7 +373,7 @@ export class DonkeyQ {
   #reclaimer: Reclaimer | undefined;
   #running = false;
 
-  constructor(options: DonkeyQOptions = {}) {
+  constructor(options: XStreamQOptions = {}) {
     this.#url = options.url ?? DEFAULT_URL;
     this.#providedClient = options.redis;
     this.#redisOptions = options.redisOptions;
@@ -421,10 +423,10 @@ export class DonkeyQ {
 
     const group = options.group;
     if (this.#subscriptions.some((s) => s.stream === stream && s.group === group)) {
-      throw new DonkeyQError(
-        `(${stream}, group=${group}) is already subscribed on this DonkeyQ; a second ` +
+      throw new XStreamQError(
+        `(${stream}, group=${group}) is already subscribed on this XStreamQ; a second ` +
           'registration would compete for the same PEL slice — use a distinct group, or a ' +
-          'second DonkeyQ instance for parallel workers',
+          'second XStreamQ instance for parallel workers',
       );
     }
 
@@ -489,7 +491,7 @@ export class DonkeyQ {
    * Stop cleanly: drain in-flight handlers, then close.
    *
    * Consumers drain concurrently, so the whole stop is bounded by
-   * `drainTimeoutMs` rather than the sum across them. A client donkeyq opened is
+   * `drainTimeoutMs` rather than the sum across them. A client xstreamq opened is
    * closed here; one that was handed to it is left alone, because the caller may
    * still be using it.
    */
@@ -579,7 +581,7 @@ export class DonkeyQ {
   #reclaimerConfig(subscription: Subscription, stream: string, group: string): ReclaimerConfig {
     /* c8 ignore next */
     if (subscription.retryStream === undefined || subscription.retryOnIdleMs === undefined) {
-      throw new DonkeyQError('internal: reclaimer configured for a subscription without retries');
+      throw new XStreamQError('internal: reclaimer configured for a subscription without retries');
     }
 
     return {
@@ -613,7 +615,7 @@ export class DonkeyQ {
   /** The live client, or a clear error about the missing `start()`. */
   #require(): ScriptedRedis {
     if (this.#client === undefined) {
-      throw new DonkeyQError('DonkeyQ is not started; call start() first');
+      throw new XStreamQError('XStreamQ is not started; call start() first');
     }
     return this.#client;
   }
@@ -649,7 +651,7 @@ export class DonkeyQ {
         : await client.xadd(key, 'MAXLEN', '~', options.maxlen, '*', ...flat);
 
     if (id === null) {
-      throw new DonkeyQError(`publish to ${key} returned no id`);
+      throw new XStreamQError(`publish to ${key} returned no id`);
     }
     return id;
   }
@@ -724,7 +726,7 @@ export class DonkeyQ {
     const info = await ops.groupInfo(this.#require(), key, group);
 
     if (info === undefined) {
-      throw new DonkeyQError(`no consumer group '${group}' on ${key}`);
+      throw new XStreamQError(`no consumer group '${group}' on ${key}`);
     }
     return info.lag;
   }
@@ -736,9 +738,9 @@ export class DonkeyQ {
 
   /**
    * Length, in-flight and backlog for a (stream, group), across all three
-   * streams — the one call an ops dashboard or `donkeyq depth` wants.
+   * streams — the one call an ops dashboard or `xstreamq depth` wants.
    *
-   * Unlike {@link DonkeyQ.pending} and {@link DonkeyQ.lag} this is deliberately
+   * Unlike {@link XStreamQ.pending} and {@link XStreamQ.lag} this is deliberately
    * lenient: a subscription that has never failed has no retry stream and no DLQ,
    * and a depth report should say "0" for those rather than fail. Use the strict
    * primitives when you need to know a group is actually there.
@@ -874,7 +876,7 @@ export class DonkeyQ {
   // -- registry and health -----------------------------------------------
 
   /**
-   * Every (stream, group) donkeyq has seen, from the registry set.
+   * Every (stream, group) xstreamq has seen, from the registry set.
    *
    * The set exists so ops tooling can enumerate subscriptions without a `SCAN`
    * across the keyspace. It is a durable catalogue, not a liveness signal: a pair
@@ -895,7 +897,7 @@ export class DonkeyQ {
    * A registry write failing must never stop a subscription going live —
    * enumeration is an ops convenience, message delivery is the product. But
    * "best effort" means *Redis* errors only: a blanket catch here would swallow
-   * a genuine bug in donkeyq's own code and report the queue as fine.
+   * a genuine bug in xstreamq's own code and report the queue as fine.
    */
   async #registerInRegistry(subscription: Subscription): Promise<void> {
     try {
@@ -949,7 +951,7 @@ export class DonkeyQ {
     };
   }
 
-  /** {@link DonkeyQ.health} as a single boolean, for a readiness probe. */
+  /** {@link XStreamQ.health} as a single boolean, for a readiness probe. */
   async healthy(): Promise<boolean> {
     return (await this.health()).healthy;
   }

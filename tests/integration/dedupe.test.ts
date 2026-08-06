@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type Redis from 'ioredis';
 
-import { DonkeyQ } from '../../src/client.js';
+import { XStreamQ } from '../../src/client.js';
 import * as keys from '../../src/keys.js';
 import { silentLogger } from '../../src/logger.js';
 import { redisAvailable, testClient, TEST_REDIS_URL, uniqueStream, waitFor } from '../helpers/redis.js';
@@ -11,7 +11,7 @@ const available = await redisAvailable();
 describe.skipIf(!available)('dedupe', () => {
   let inspector: Redis;
   const created: string[] = [];
-  const running: DonkeyQ[] = [];
+  const running: XStreamQ[] = [];
 
   /** A stream name whose whole key family is torn down afterwards. */
   const stream = (label: string, group = 'svc'): string => {
@@ -23,8 +23,8 @@ describe.skipIf(!available)('dedupe', () => {
   const markerKeys = async (name: string, group = 'svc'): Promise<string[]> =>
     inspector.keys(`${keys.dedupePrefix(name, group)}*`);
 
-  const queue = (options: ConstructorParameters<typeof DonkeyQ>[0] = {}): DonkeyQ => {
-    const dq = new DonkeyQ({ url: TEST_REDIS_URL, ...options });
+  const queue = (options: ConstructorParameters<typeof XStreamQ>[0] = {}): XStreamQ => {
+    const dq = new XStreamQ({ url: TEST_REDIS_URL, ...options });
     running.push(dq);
     return dq;
   };
@@ -122,7 +122,7 @@ describe.skipIf(!available)('dedupe', () => {
    *
    * A handler that completed but whose ack never landed leaves a fully processed
    * message in the PEL, and the reclaimer retries it in good faith. It arrives as
-   * a **new entry stamped with `oid`** — donkeyq's loops read with `>`, which
+   * a **new entry stamped with `oid`** — xstreamq's loops read with `>`, which
    * never returns a pending entry, so every redelivery is a fresh entry carrying
    * the original id. That stamped copy is what these tests write.
    */
@@ -225,13 +225,13 @@ describe.skipIf(!available)('dedupe', () => {
   describe('validation', () => {
     it('rejects a non-positive dedupeTtlMs', async () => {
       await expect(
-        new DonkeyQ().subscribe('orders', () => undefined, { group: 'svc', dedupeTtlMs: 0 }),
+        new XStreamQ().subscribe('orders', () => undefined, { group: 'svc', dedupeTtlMs: 0 }),
       ).rejects.toThrow(/dedupeTtlMs/);
     });
 
     it('warns when the TTL cannot outlive the retry window', async () => {
       const warnings: string[] = [];
-      const dq = new DonkeyQ({
+      const dq = new XStreamQ({
         logger: { ...silentLogger, warn: (message) => void warnings.push(message) },
       });
 
@@ -247,7 +247,7 @@ describe.skipIf(!available)('dedupe', () => {
 
     it('warns that no finite TTL covers unlimited retries', async () => {
       const warnings: string[] = [];
-      const dq = new DonkeyQ({
+      const dq = new XStreamQ({
         logger: { ...silentLogger, warn: (message) => void warnings.push(message) },
       });
 
@@ -263,7 +263,7 @@ describe.skipIf(!available)('dedupe', () => {
 
     it('stays quiet when the TTL comfortably covers the window', async () => {
       const warnings: string[] = [];
-      const dq = new DonkeyQ({
+      const dq = new XStreamQ({
         logger: { ...silentLogger, warn: (message) => void warnings.push(message) },
       });
 

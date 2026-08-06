@@ -37,7 +37,7 @@ const fakeClient = (overrides: Record<string, unknown> = {}): Redis =>
     xrange: vi.fn().mockResolvedValue([]),
     exists: vi.fn().mockResolvedValue(1),
     xgroup: vi.fn().mockResolvedValue('OK'),
-    donkeyqReclaim: vi.fn().mockResolvedValue(['retry', '1']),
+    xstreamqReclaim: vi.fn().mockResolvedValue(['retry', '1']),
     ...overrides,
   }) as unknown as Redis;
 
@@ -153,7 +153,7 @@ describe('recovery from a vanished group', () => {
  */
 describe('one bad entry', () => {
   it('is skipped, and everything behind it is still reclaimed', async () => {
-    const donkeyqReclaim = vi.fn(async (_s: string, _r: string, _d: string, _g: string, id: string) => {
+    const xstreamqReclaim = vi.fn(async (_s: string, _r: string, _d: string, _g: string, id: string) => {
       if (id === 'bad-0') throw new Error('ERR Lua redis lib command arguments must be strings or integers');
       return ['retry', '1'];
     });
@@ -165,7 +165,7 @@ describe('one bad entry', () => {
         ['bad-0', 'worker', 90_000, 1],
         ['good-0', 'worker', 90_000, 1],
       ]),
-      donkeyqReclaim,
+      xstreamqReclaim,
     });
 
     const outcomes = await new Reclaimer(client, logger).reclaimOnce(config());
@@ -173,7 +173,7 @@ describe('one bad entry', () => {
     expect(outcomes).toEqual([{ action: 'retry', id: 'good-0', retryCount: 1 }]);
     expect(errors.join(' ')).toMatch(/skipped this scan, still pending/);
     // Skipped, not acked — it stays pending for a human to find.
-    expect(donkeyqReclaim).toHaveBeenCalledTimes(2);
+    expect(xstreamqReclaim).toHaveBeenCalledTimes(2);
   });
 
   // NOGROUP is different in kind: the whole group is gone, so it belongs to the
@@ -181,7 +181,7 @@ describe('one bad entry', () => {
   it('does not swallow NOGROUP, which the loop has to handle', async () => {
     const client = fakeClient({
       xpending: vi.fn().mockResolvedValue([['5-0', 'worker', 90_000, 1]]),
-      donkeyqReclaim: vi.fn().mockRejectedValue(noGroup()),
+      xstreamqReclaim: vi.fn().mockRejectedValue(noGroup()),
     });
 
     await expect(new Reclaimer(client, silentLogger).reclaimOnce(config())).rejects.toThrow(/NOGROUP/);
@@ -197,11 +197,11 @@ describe('reading an entry for backoff and onDlq', () => {
    * retries slightly sooner than the curve intended, which is the cheaper error.
    */
   it('falls back to the base threshold when the read fails', async () => {
-    const donkeyqReclaim = vi.fn().mockResolvedValue(['retry', '1']);
+    const xstreamqReclaim = vi.fn().mockResolvedValue(['retry', '1']);
     const client = fakeClient({
       xpending: vi.fn().mockResolvedValue([['5-0', 'worker', 90_000, 1]]),
       xrange: vi.fn().mockRejectedValue(new Error('CONNECTION BROKEN')),
-      donkeyqReclaim,
+      xstreamqReclaim,
     });
 
     const outcomes = await new Reclaimer(client, silentLogger).reclaimOnce(
@@ -211,7 +211,7 @@ describe('reading an entry for backoff and onDlq', () => {
 
     expect(outcomes).toEqual([{ action: 'retry', id: '5-0', retryCount: 1 }]);
     // The base threshold, not an escalated one, and never NaN or Infinity.
-    expect(donkeyqReclaim).toHaveBeenCalledWith(
+    expect(xstreamqReclaim).toHaveBeenCalledWith(
       '{orders}',
       '{orders}.svc.retry',
       '{orders}.svc.dlq',
@@ -228,7 +228,7 @@ describe('reading an entry for backoff and onDlq', () => {
     const client = fakeClient({
       xpending: vi.fn().mockResolvedValue([['5-0', 'worker', 90_000, 1]]),
       xrange: vi.fn().mockResolvedValue([['5-0', ['b', 'not json at all', 'rc', '9']]]),
-      donkeyqReclaim: vi.fn().mockResolvedValue(['dlq', '10']),
+      xstreamqReclaim: vi.fn().mockResolvedValue(['dlq', '10']),
     });
 
     await new Reclaimer(client, silentLogger).reclaimOnce(
@@ -245,7 +245,7 @@ describe('reading an entry for backoff and onDlq', () => {
     const client = fakeClient({
       xpending: vi.fn().mockResolvedValue([['5-0', 'worker', 90_000, 1]]),
       xrange: vi.fn().mockResolvedValue([['5-0', ['b', '{"id":1}', 'rc', '9']]]),
-      donkeyqReclaim: vi.fn().mockResolvedValue(['dlq', '10']),
+      xstreamqReclaim: vi.fn().mockResolvedValue(['dlq', '10']),
     });
 
     const outcomes = await new Reclaimer(client, silentLogger).reclaimOnce(

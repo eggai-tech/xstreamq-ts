@@ -1,22 +1,22 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Redis } from 'ioredis';
 
-import { DonkeyQ } from '../../src/client.js';
+import { XStreamQ } from '../../src/client.js';
 import { Consumer, type Handler } from '../../src/consumer.js';
-import { DonkeyQError } from '../../src/errors.js';
+import { XStreamQError } from '../../src/errors.js';
 import { silentLogger } from '../../src/logger.js';
 import { sleep } from '../../src/timers.js';
 
 // Validation happens before anything connects, so these need no Redis.
 describe('subscribe validation', () => {
-  const dq = (): DonkeyQ => new DonkeyQ();
+  const dq = (): XStreamQ => new XStreamQ();
 
   it.each([
     ['an empty group', { group: '' }],
     ['a blank group', { group: '   ' }],
     ['a missing group', {} as { group: string }],
   ])('rejects %s', async (_label, options) => {
-    await expect(dq().subscribe('orders', () => {}, options as never)).rejects.toBeInstanceOf(DonkeyQError);
+    await expect(dq().subscribe('orders', () => {}, options as never)).rejects.toBeInstanceOf(XStreamQError);
   });
 
   it.each([
@@ -24,7 +24,7 @@ describe('subscribe validation', () => {
     ['count', { group: 'svc', count: 0 }],
     ['a negative count', { group: 'svc', count: -1 }],
   ])('rejects a non-positive %s', async (_label, options) => {
-    await expect(dq().subscribe('orders', () => {}, options)).rejects.toBeInstanceOf(DonkeyQError);
+    await expect(dq().subscribe('orders', () => {}, options)).rejects.toBeInstanceOf(XStreamQError);
   });
 
   it('rejects a startFrom that is neither tail nor head', async () => {
@@ -41,7 +41,7 @@ describe('subscribe validation', () => {
 
   it('rejects a schema that is not a validator', async () => {
     await expect(dq().subscribe('orders', () => {}, { group: 'svc', schema: 'nope' as never })).rejects.toBeInstanceOf(
-      DonkeyQError,
+      XStreamQError,
     );
   });
 });

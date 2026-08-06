@@ -1,4 +1,4 @@
-package donkeyq.loadtest
+package xstreamq.loadtest
 
 /** One load run's knobs. Everything has a default so `gradle run` alone does something useful. */
 data class Config(
@@ -27,7 +27,7 @@ data class Config(
     companion object {
         private val USAGE =
             """
-            donkeyq load generator — Kotlin + virtual threads
+            xstreamq load generator — Kotlin + virtual threads
 
             Usage: gradle run --args="--messages=200000 --rate=5000"
 

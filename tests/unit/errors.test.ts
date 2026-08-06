@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { DecodeError, DonkeyQError, EncodeError, UnredrivableError, ValidationError } from '../../src/errors.js';
+import { DecodeError, XStreamQError, EncodeError, UnredrivableError, ValidationError } from '../../src/errors.js';
 
 const subclasses = [
   ['EncodeError', EncodeError],
@@ -10,13 +10,13 @@ const subclasses = [
 ] as const;
 
 describe('the error hierarchy', () => {
-  // Callers catch DonkeyQError to mean "this came from the queue"; instanceof
+  // Callers catch XStreamQError to mean "this came from the queue"; instanceof
   // has to hold for that to be usable.
-  it.each(subclasses)('%s is a DonkeyQError and an Error', (_name, Cls) => {
+  it.each(subclasses)('%s is an XStreamQError and an Error', (_name, Cls) => {
     const error = new Cls('boom');
 
     expect(error).toBeInstanceOf(Cls);
-    expect(error).toBeInstanceOf(DonkeyQError);
+    expect(error).toBeInstanceOf(XStreamQError);
     expect(error).toBeInstanceOf(Error);
   });
 
@@ -32,7 +32,7 @@ describe('the error hierarchy', () => {
   });
 
   it('has a base that is itself an Error', () => {
-    expect(new DonkeyQError('boom').name).toBe('DonkeyQError');
+    expect(new XStreamQError('boom').name).toBe('XStreamQError');
   });
 });
 

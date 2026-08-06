@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * The `donkeyq` executable.
+ * The `xstreamq` executable.
  *
  * Everything interesting is in `cli.ts`, which returns an exit code rather than
  * calling `process.exit` so it can be driven from a test. This file is the thin

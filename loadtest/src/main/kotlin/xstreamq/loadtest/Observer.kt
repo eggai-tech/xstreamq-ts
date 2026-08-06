@@ -1,10 +1,10 @@
-package donkeyq.loadtest
+package xstreamq.loadtest
 
 import redis.clients.jedis.Jedis
 import redis.clients.jedis.JedisPool
 
 /**
- * Reads the queue's depth the same way `donkeyq depth` does, but from outside
+ * Reads the queue's depth the same way `xstreamq depth` does, but from outside
  * the library — straight off the key layout in [Keys].
  *
  * Every lookup tolerates a missing key or group. Early in a run the consumer may

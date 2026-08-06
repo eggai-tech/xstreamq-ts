@@ -27,7 +27,7 @@ export const isErr = <T, E>(result: Result<T, E>): result is Err<E> => !result.o
  * Chain a fallible step onto a Result; an error passes straight through.
  *
  * Named `andThen`, not `then`: a module that exports `then` makes its own
- * namespace object a thenable, so `await import('donkeyq')` would call it as
+ * namespace object a thenable, so `await import('xstreamq')` would call it as
  * `then(resolve, reject)` and never settle. Do not rename it back.
  */
 export const andThen = <T, U, E>(result: Result<T, E>, f: (value: T) => Result<U, E>): Result<U, E> =>

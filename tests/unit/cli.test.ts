@@ -29,10 +29,10 @@ describe('usage', () => {
     const { io, out } = capture();
 
     expect(await run(['--help'], io)).toBe(EXIT_OK);
-    expect(out()).toContain('donkeyq — ops for a Redis Streams queue');
+    expect(out()).toContain('xstreamq — ops for a Redis Streams queue');
   });
 
-  // Help, but as a correction rather than an answer — so a bare `donkeyq` in a
+  // Help, but as a correction rather than an answer — so a bare `xstreamq` in a
   // script does not read as success.
   it('prints help but fails when given no command', async () => {
     const { io, out } = capture();
@@ -94,6 +94,6 @@ describe('argument errors exit 2, before anything connects', () => {
     const { io, err } = capture();
     await run(['frobnicate'], io);
 
-    expect(err()).toContain('donkeyq --help');
+    expect(err()).toContain('xstreamq --help');
   });
 });

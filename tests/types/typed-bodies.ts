@@ -18,7 +18,7 @@
 
 import { z } from 'zod';
 
-import { DonkeyQ } from '../../src/client.js';
+import { XStreamQ } from '../../src/client.js';
 import type { Message } from '../../src/envelope.js';
 import type { Schema } from '../../src/schema.js';
 import { ok, type Result } from '../../src/result.js';
@@ -27,7 +27,7 @@ import type { ValidationError } from '../../src/errors.js';
 const Order = z.object({ id: z.number(), total: z.number() });
 type Order = z.infer<typeof Order>;
 
-const dq = new DonkeyQ();
+const dq = new XStreamQ();
 
 // -- subscribe: a Standard Schema types the handler ----------------------
 

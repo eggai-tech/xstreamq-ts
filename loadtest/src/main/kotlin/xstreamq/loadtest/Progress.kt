@@ -1,4 +1,4 @@
-package donkeyq.loadtest
+package xstreamq.loadtest
 
 import redis.clients.jedis.JedisPool
 
@@ -36,7 +36,7 @@ data class Progress(
             if (kills > 0) "  kills $kills" else ""
 
     companion object {
-        const val KEY = "donkeyq:loadtest:progress"
+        const val KEY = "xstreamq:loadtest:progress"
 
         fun read(pool: JedisPool): Progress? =
             try {

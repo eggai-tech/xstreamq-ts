@@ -1,6 +1,6 @@
-# donkeyq
+# xstreamq
 
-**A cheap SQS on Redis.** At-least-once delivery, a visibility timeout, retries with exponential backoff, and a dead-letter queue — built on Redis Streams consumer groups. For projects that already run Redis and don't want to operate a heavy SQS, Kafka, or RabbitMQ setup to have a simple queue.
+**A reliable SQS on Redis.** At-least-once delivery, a visibility timeout, retries with exponential backoff, and a dead-letter queue — built on Redis Streams consumer groups. For projects that already run Redis and don't want to operate a heavy SQS, Kafka, or RabbitMQ setup to have a simple queue.
 
 ## ✨ What you get
 
@@ -10,7 +10,7 @@
 - ♻️ **Retries that actually back off.** Exponential escalation, a cap, and jitter applied *after* the cap — so a recovering cohort spreads out instead of stampeding your database together.
 - 💀 **A dead-letter queue that keeps things.** Never trimmed, no TTL, no cap. Undecodable messages stay readable, `redrive` puts them back atomically, and `purge` is the only thing that ever deletes.
 - 🎯 **Typed bodies, inferred.** Zod, Valibot, ArkType — any [Standard Schema](https://standardschema.dev). `msg.body` is typed *from the schema*, so your types can't drift from your validator.
-- 🧰 **An ops CLI in the box.** `donkeyq depth`, `peek`, `dlq ls / redrive / purge`, `compact`, `health` — human-readable or `--json`, no extra install.
+- 🧰 **An ops CLI in the box.** `xstreamq depth`, `peek`, `dlq ls / redrive / purge`, `compact`, `health` — human-readable or `--json`, no extra install.
 - 🛑 **Graceful shutdown.** Drains in-flight handlers, hands them an `AbortSignal`, and interrupts blocked reads rather than waiting them out.
 - 🩺 **Health you can wire to a probe.** `healthy()` checks the connection *and* every background loop — a consume loop that died silently is exactly what it exists to catch.
 - 🧪 **300+ tests, against a real Redis.** The whole suite runs on Node 20/22/24 and on both ioredis majors, and the Lua scripts are tested as the correctness core they are.
@@ -20,26 +20,26 @@
 - This is **at-least-once, not exactly-once**: handlers must be idempotent (ideally)
 - A handler that overruns the drain timeout **cannot be cancelled** (JavaScript can't). 
 - **Retries are opt-in** — no `retryOnIdleMs`, no visibility timeout. 
-- And it's built for a few hundred thousand messages a day up to **a few thousand a second** on one Redis — [measured](#load-and-chaos-testing) at ~8,000/s sustained with a trivial handler, though a handler doing real work will bind long before donkeyq does. Past that, buy a real broker.
+- And it's built for a few hundred thousand messages a day up to **a few thousand a second** on one Redis — [measured](#load-and-chaos-testing) at ~8,000/s sustained with a trivial handler, though a handler doing real work will bind long before xstreamq does. Past that, buy a real broker.
 
 Each of those has its own section below. None of them is a footnote.
 
 ## Why
 
-If you already run Redis, a decent "queue" is four Redis primitives and one background loop away — a stream, a consumer group, the pending-entries list, and `XACK`. The primitives are the easy part; the reliability semantics around them are not, and that is what donkeyq owns so you don't stand up another piece of infrastructure to get them. donkeyq is built on the main premise that - things will fail or go wrong in production, so resilience and safety are the core principles.
+If you already run Redis, a decent "queue" is four Redis primitives and one background loop away — a stream, a consumer group, the pending-entries list, and `XACK`. The primitives are the easy part; the reliability semantics around them are not, and that is what xstreamq owns so you don't stand up another piece of infrastructure to get them. xstreamq is built on the main premise that - things will fail or go wrong in production, so resilience and safety are the core principles.
 
 ## Install
 
 ```sh
-npm install donkeyq ioredis
+npm install xstreamq ioredis
 ```
 
-`ioredis` is a peer dependency — the assumption is that most projects already have one, and donkeyq can reuse the client you have already configured for TLS or sentinel. Nothing else: donkeyq has **no runtime dependencies of its own**, CLI included.
+`ioredis` is a peer dependency — the assumption is that most projects already have one, and xstreamq can reuse the client you have already configured for TLS or sentinel. Nothing else: xstreamq has **no runtime dependencies of its own**, CLI included.
 
 The ops CLI ships in the same package, so it needs no separate install:
 
 ```sh
-npx donkeyq depth orders order-service
+npx xstreamq depth orders order-service
 ```
 
 Requires **Node ≥ 20** and **Redis ≥ 6.2** (`lag` reporting needs 7.0). Published as ESM and CJS, with types for both.
@@ -47,9 +47,9 @@ Requires **Node ≥ 20** and **Redis ≥ 6.2** (`lag` reporting needs 7.0). Publ
 ## Quick start
 
 ```ts
-import { DonkeyQ } from 'donkeyq';
+import { XStreamQ } from 'xstreamq';
 
-const dq = new DonkeyQ({ url: 'redis://localhost:6379' });
+const dq = new XStreamQ({ url: 'redis://localhost:6379' });
 
 await dq.subscribe(
   'orders',
@@ -71,7 +71,7 @@ await dq.publish('orders', { id: 1, total: 4200 });
 await dq.stop({ drainTimeoutMs: 10_000 });
 ```
 
-Pass an existing client instead of a URL with `new DonkeyQ({ redis })`. donkeyq never closes a client it did not create.
+Pass an existing client instead of a URL with `new XStreamQ({ redis })`. xstreamq never closes a client it did not create.
 
 ## How it works
 
@@ -228,7 +228,7 @@ await dq.purge('orders', 'order-service', id); // give up on one
 await dq.purgeAll('orders', 'order-service'); // give up on all of them
 
 await dq.compact('orders'); // trim what every group has finished with
-await dq.registered(); // every (stream, group) donkeyq knows
+await dq.registered(); // every (stream, group) xstreamq knows
 await dq.healthy(); // is the connection up and are the loops alive?
 ```
 
@@ -237,24 +237,24 @@ Only `purge` ever deletes a dead letter. A dead letter that cannot be republishe
 The same operations are available from the CLI, which ships in the same package:
 
 ```sh
-donkeyq ls                                      # every (stream, group) it knows
-donkeyq depth orders order-service              # stream, retry and DLQ sizes
-donkeyq pending orders order-service            # in flight, and which worker has it
-donkeyq peek orders --count 10                  # read without consuming
-donkeyq dlq ls orders order-service             # triage the dead letters
-donkeyq dlq redrive orders order-service        # put them all back
-donkeyq dlq purge orders order-service --yes    # asks first without --yes
-donkeyq compact orders --json                   # trim what everyone is done with
-donkeyq health                                  # exits 1 when unhealthy
+xstreamq ls                                      # every (stream, group) it knows
+xstreamq depth orders order-service              # stream, retry and DLQ sizes
+xstreamq pending orders order-service            # in flight, and which worker has it
+xstreamq peek orders --count 10                  # read without consuming
+xstreamq dlq ls orders order-service             # triage the dead letters
+xstreamq dlq redrive orders order-service        # put them all back
+xstreamq dlq purge orders order-service --yes    # asks first without --yes
+xstreamq compact orders --json                   # trim what everyone is done with
+xstreamq health                                  # exits 1 when unhealthy
 ```
 
-Point it at a server with `--url` or `$DONKEYQ_URL`. `--json` puts machine-readable output on stdout and keeps warnings on stderr.
+Point it at a server with `--url` or `$XSTREAMQ_URL`. `--json` puts machine-readable output on stdout and keeps warnings on stderr.
 
-**`donkeyq --help` is the full reference** — every command, every flag, and what each one does. It is the source of truth; the list above is a taste of it.
+**`xstreamq --help` is the full reference** — every command, every flag, and what each one does. It is the source of truth; the list above is a taste of it.
 
 ## Operating Redis
 
-donkeyq's no-loss guarantees assume Redis itself doesn't lose data:
+xstreamq's no-loss guarantees assume Redis itself doesn't lose data:
 
 - **AOF on**, `appendfsync everysec`
 - ideally a **replica** for failover
@@ -264,7 +264,7 @@ donkeyq's no-loss guarantees assume Redis itself doesn't lose data:
 
 The 359 unit and integration tests say the logic is right. They do not say what happens at 40,000 messages a second while workers are being killed. [`loadtest/`](loadtest/) does.
 
-It is a **Kotlin** load generator on JDK virtual threads publishing straight to Redis, with the real TypeScript library consuming, and a supervisor that SIGKILLs consumer processes on a timer. The producer deliberately does not import donkeyq — it reimplements the envelope from the [open contract](src/envelope.ts) documented above, so a disagreement between the two shows up as a failed run instead of two sides agreeing on the same bug.
+It is a **Kotlin** load generator on JDK virtual threads publishing straight to Redis, with the real TypeScript library consuming, and a supervisor that SIGKILLs consumer processes on a timer. The producer deliberately does not import xstreamq — it reimplements the envelope from the [open contract](src/envelope.ts) documented above, so a disagreement between the two shows up as a failed run instead of two sides agreeing on the same bug.
 
 ### Throughput
 
@@ -280,7 +280,7 @@ One Redis container, 12-core box, 128-byte bodies, loopback, **a handler that do
 
 Publishing is bounded by Redis being single-threaded, and the sweep shows it cleanly: going from 64 to 256 connections leaves throughput flat at ~44k/s while p50 round-trip climbs 1.35ms → 5.69ms. Past the saturation point more connections buy latency, not capacity.
 
-Take the consume numbers as a **floor**: they include an extra Redis round trip per message that the harness itself adds for kill-safe accounting, and a real handler doing real work will be the limit long before donkeyq is.
+Take the consume numbers as a **floor**: they include an extra Redis round trip per message that the harness itself adds for kill-safe accounting, and a real handler doing real work will be the limit long before xstreamq is.
 
 ### What the chaos runs establish
 
@@ -288,7 +288,7 @@ Take the consume numbers as a **floor**: they include an extra Redis round trip 
 
 **At-least-once has a measured price.** Of those kill-orphaned messages, **1.44%** ran their handler twice — killed in the window between the handler returning and `XACK` landing. Turning on `dedupeTtlMs` halves that to **0.69%**, and the reason it only halves it is worth knowing: the marker is written *after* the handler and is itself a round trip, so it closes the marker→ack window and leaves the handler→marker window open. `dedupeTtlMs` narrows duplicate delivery. It does not remove it, and nothing here can.
 
-**Restarts spend the same retry budget as failures.** donkeyq cannot distinguish "the handler failed" from "the worker died" — both are an un-acked entry going idle, and both cost one retry. With `maxRetries: 1`, **zero injected failures**, and a kill every 250ms, two messages were dead-lettered having never once had their handler complete, both stamped `rc=2`. Nothing was lost — they are in the DLQ and `redrive` puts them back — but a flappy deployment plus a low `maxRetries` will dead-letter healthy messages.
+**Restarts spend the same retry budget as failures.** xstreamq cannot distinguish "the handler failed" from "the worker died" — both are an un-acked entry going idle, and both cost one retry. With `maxRetries: 1`, **zero injected failures**, and a kill every 250ms, two messages were dead-lettered having never once had their handler complete, both stamped `rc=2`. Nothing was lost — they are in the DLQ and `redrive` puts them back — but a flappy deployment plus a low `maxRetries` will dead-letter healthy messages.
 
 **Retry routing is exact.** At a 25% failure rate with `maxRetries: 3`, a message must fail four times to be dead-lettered: `0.25⁴ × 200,000 = 781` expected, **799 observed** — about 0.6σ. Every dead letter carried `rc=4` and a stamped `oid`.
 
@@ -303,7 +303,7 @@ bun run check           # lua sync, lint, format, typecheck, tests
 bun run build
 ```
 
-Tests run on Node (the runtime the package ships to) even though Bun is the package manager. Integration tests skip when no Redis is reachable — point them elsewhere with `DONKEYQ_TEST_REDIS_URL`.
+Tests run on Node (the runtime the package ships to) even though Bun is the package manager. Integration tests skip when no Redis is reachable — point them elsewhere with `XSTREAMQ_TEST_REDIS_URL`.
 
 The Lua scripts in `src/lua/` are the source of truth; `bun run lua` regenerates the committed `src/lua.generated.ts` from them, and CI fails if the two drift.
 

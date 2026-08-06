@@ -1,4 +1,4 @@
-package donkeyq.loadtest
+package xstreamq.loadtest
 
 import redis.clients.jedis.JedisPool
 import redis.clients.jedis.StreamEntryID

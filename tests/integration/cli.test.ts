@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type Redis from 'ioredis';
 
-import { DonkeyQ } from '../../src/client.js';
+import { XStreamQ } from '../../src/client.js';
 import { EXIT_FAILURE, EXIT_OK, run, type CliIo } from '../../src/cli.js';
 import * as keys from '../../src/keys.js';
 import { redisAvailable, testClient, TEST_REDIS_URL, uniqueStream } from '../helpers/redis.js';
@@ -39,7 +39,7 @@ const capture = (answer = false): { io: CliIo; out: () => string; err: () => str
 describe.skipIf(!available)('the CLI', () => {
   let inspector: Redis;
   const created: string[] = [];
-  const registryKey = `donkeyq:registry:cli:${process.pid}`;
+  const registryKey = `xstreamq:registry:cli:${process.pid}`;
 
   /** Every command takes the test server and the test registry. */
   const argv = (...args: string[]): string[] => [...args, '--url', TEST_REDIS_URL, '--registry', registryKey];
@@ -163,7 +163,7 @@ describe.skipIf(!available)('the CLI', () => {
   describe('ls', () => {
     it('lists what a running app registered', async () => {
       const name = stream('cli-ls');
-      const dq = new DonkeyQ({ url: TEST_REDIS_URL, registryKey });
+      const dq = new XStreamQ({ url: TEST_REDIS_URL, registryKey });
       await dq.subscribe(name, () => undefined, { group: 'svc' });
       await dq.start();
       await dq.stop();

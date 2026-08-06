@@ -1,15 +1,15 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type Redis from 'ioredis';
 
-import { DonkeyQ } from '../../src/client.js';
-import { DonkeyQError, UnredrivableError } from '../../src/errors.js';
+import { XStreamQ } from '../../src/client.js';
+import { XStreamQError, UnredrivableError } from '../../src/errors.js';
 import * as keys from '../../src/keys.js';
 import { redisAvailable, testClient, TEST_REDIS_URL, uniqueStream } from '../helpers/redis.js';
 
 const available = await redisAvailable();
 
 describe.skipIf(!available)('the ops surface', () => {
-  let dq: DonkeyQ;
+  let dq: XStreamQ;
   let inspector: Redis;
   const created: string[] = [];
 
@@ -37,7 +37,7 @@ describe.skipIf(!available)('the ops surface', () => {
   beforeAll(async () => {
     inspector = testClient();
     await inspector.connect();
-    dq = new DonkeyQ({ url: TEST_REDIS_URL });
+    dq = new XStreamQ({ url: TEST_REDIS_URL });
     await dq.start();
   });
 
@@ -79,7 +79,7 @@ describe.skipIf(!available)('the ops surface', () => {
       const name = stream('pending-nogroup');
       await dq.publish(name, { id: 1 });
 
-      await expect(dq.pending(name, 'nope')).rejects.toThrow(DonkeyQError);
+      await expect(dq.pending(name, 'nope')).rejects.toThrow(XStreamQError);
       await expect(dq.pending(name, 'nope')).rejects.toThrow(/no consumer group 'nope'/);
     });
   });
@@ -107,7 +107,7 @@ describe.skipIf(!available)('the ops surface', () => {
       const name = stream('lag-nogroup');
       await dq.publish(name, { id: 1 });
 
-      await expect(dq.lag(name, 'nope')).rejects.toThrow(DonkeyQError);
+      await expect(dq.lag(name, 'nope')).rejects.toThrow(XStreamQError);
     });
   });
 
@@ -390,7 +390,7 @@ describe.skipIf(!available)('the ops surface', () => {
 
 describe.skipIf(!available)('the registry', () => {
   let inspector: Redis;
-  const registryKey = `donkeyq:registry:test:${process.pid}`;
+  const registryKey = `xstreamq:registry:test:${process.pid}`;
   const created: string[] = [registryKey];
 
   beforeAll(async () => {
@@ -406,7 +406,7 @@ describe.skipIf(!available)('the registry', () => {
   it('records every (stream, group) a subscription is registered on', async () => {
     const name = uniqueStream('registry');
     created.push(keys.streamKey(name));
-    const dq = new DonkeyQ({ url: TEST_REDIS_URL, registryKey });
+    const dq = new XStreamQ({ url: TEST_REDIS_URL, registryKey });
 
     await dq.subscribe(name, () => undefined, { group: 'svc' });
     await dq.start();
@@ -424,12 +424,12 @@ describe.skipIf(!available)('the registry', () => {
     const name = uniqueStream('registry-durable');
     created.push(keys.streamKey(name));
 
-    const first = new DonkeyQ({ url: TEST_REDIS_URL, registryKey });
+    const first = new XStreamQ({ url: TEST_REDIS_URL, registryKey });
     await first.subscribe(name, () => undefined, { group: 'svc' });
     await first.start();
     await first.stop();
 
-    const second = new DonkeyQ({ url: TEST_REDIS_URL, registryKey });
+    const second = new XStreamQ({ url: TEST_REDIS_URL, registryKey });
     await second.start();
     try {
       expect(await second.registered()).toContainEqual({ stream: name, group: 'svc' });
@@ -443,7 +443,7 @@ describe.skipIf(!available)('the registry', () => {
     created.push(keys.streamKey(name));
 
     for (let i = 0; i < 3; i++) {
-      const dq = new DonkeyQ({ url: TEST_REDIS_URL, registryKey });
+      const dq = new XStreamQ({ url: TEST_REDIS_URL, registryKey });
       await dq.subscribe(name, () => undefined, { group: 'svc' });
       await dq.start();
       await dq.stop();
@@ -457,7 +457,7 @@ describe.skipIf(!available)('the registry', () => {
   // make the whole listing unreadable.
   it('skips members it cannot parse', async () => {
     await inspector.sadd(registryKey, 'written by something else');
-    const dq = new DonkeyQ({ url: TEST_REDIS_URL, registryKey });
+    const dq = new XStreamQ({ url: TEST_REDIS_URL, registryKey });
     await dq.start();
 
     try {
@@ -487,7 +487,7 @@ describe.skipIf(!available)('health', () => {
   });
 
   it('is unhealthy before start and after stop', async () => {
-    const dq = new DonkeyQ({ url: TEST_REDIS_URL });
+    const dq = new XStreamQ({ url: TEST_REDIS_URL });
 
     expect(await dq.healthy()).toBe(false);
     await dq.start();
@@ -499,7 +499,7 @@ describe.skipIf(!available)('health', () => {
   it('reports every consume loop, main and retry alike', async () => {
     const name = uniqueStream('health-consumers');
     created.push(keys.streamKey(name), keys.retryKey(name, 'svc'), keys.dlqKey(name, 'svc'));
-    const dq = new DonkeyQ({ url: TEST_REDIS_URL });
+    const dq = new XStreamQ({ url: TEST_REDIS_URL });
 
     await dq.subscribe(name, () => undefined, { group: 'svc', retryOnIdleMs: 60_000 });
     await dq.start();
@@ -520,7 +520,7 @@ describe.skipIf(!available)('health', () => {
   it('has no reclaimer to report when retries are off', async () => {
     const name = uniqueStream('health-no-retry');
     created.push(keys.streamKey(name));
-    const dq = new DonkeyQ({ url: TEST_REDIS_URL });
+    const dq = new XStreamQ({ url: TEST_REDIS_URL });
 
     await dq.subscribe(name, () => undefined, { group: 'svc' });
     await dq.start();

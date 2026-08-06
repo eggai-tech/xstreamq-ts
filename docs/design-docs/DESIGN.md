@@ -46,7 +46,7 @@ trivially cheap.
 `XGROUP CREATE` turns a stream into a work-sharing queue: workers in one group
 each get **exactly one** copy of each message (competing consumers, scale out by
 adding workers). Two independent groups on the same stream each get the full
-copy — fan-out. donkeyq uses **one group per subscriber**, so `group` is the
+copy — fan-out. xstreamq uses **one group per subscriber**, so `group` is the
 natural unit for the retry and DLQ keys.
 
 The group is created at `start()`, not at registration: `start()` walks every
@@ -128,7 +128,7 @@ As two round-trips there is a crash window between them: the message lands in th
 retry stream but stays in the PEL, so on restart the reclaimer moves it *again* —
 a duplicate.
 
-donkeyq collapses both into a **single server-side Lua script**. Redis runs a
+xstreamq collapses both into a **single server-side Lua script**. Redis runs a
 script atomically with no interleaving, so the window does not exist by
 construction. Users never see Lua. Same trick for DLQ redrive (`XADD` source +
 `XDEL` dlq).
@@ -189,7 +189,7 @@ So the topology is explicit:
 
 | Connection | Owner | Used for |
 |---|---|---|
-| main | `DonkeyQ` | publish, inspection, compact, DLQ ops |
+| main | `XStreamQ` | publish, inspection, compact, DLQ ops |
 | one per consumer | each `Consumer` | its `XREADGROUP … BLOCK` loop, plus its own acks and dedupe checks |
 | reclaimer | `Reclaimer` | `XPENDING` scans and the reclaim script |
 
@@ -198,7 +198,7 @@ awaits its dispatch before issuing the next read, so the socket is idle exactly
 when the ack needs it, and ack ordering follows delivery ordering for free.
 
 This costs one Redis connection per subscriber (two with retries enabled, for the
-retry consumer). At donkeyq's target scale that is nothing, and it buys the next
+retry consumer). At xstreamq's target scale that is nothing, and it buys the next
 item.
 
 ### 2. Stopping a blocked read
@@ -257,14 +257,14 @@ crash-looping the handler.
 ```
 src/
   index.ts            public exports
-  client.ts           DonkeyQ — publish, subscribe, lifecycle, inspection, ops
+  client.ts           XStreamQ — publish, subscribe, lifecycle, inspection, ops
   consumer.ts         one XREADGROUP loop per (stream, group)
   reclaimer.ts        the PEL scan + backoff + atomic move
   envelope.ts         encode / decode / decodeLenient, Message
   keys.ts             hash-tagged key naming
   connection.ts       the one place a Redis client is created
   schema.ts           Standard Schema + dump/load seam
-  errors.ts           DonkeyQError, DecodeError, UnredrivableError
+  errors.ts           XStreamQError, DecodeError, UnredrivableError
   logger.ts           the pluggable logger seam
   lua/*.lua           reclaim.lua, redrive.lua (source of truth)
   lua.generated.ts    generated from lua/*.lua at build time
@@ -306,7 +306,7 @@ the code. See [IMPLEMENTATION](IMPLEMENTATION.md) for the per-file hazards.
   delete-and-report-"already gone".
 
 - **The envelope is an open contract — keep Lua and TS agreeing on it.**
-  Producers (including foreign, non-donkeyq ones) must write `b`; `rc`/`oid`/`h`
+  Producers (including foreign, non-xstreamq ones) must write `b`; `rc`/`oid`/`h`
   are optional and defaulted. Wherever Lua and the codec interpret a field
   differently (missing `rc`: both must default to 0) the disagreement becomes a
   routing bug — poison-vs-retryable must be decided identically on both sides.
@@ -332,12 +332,12 @@ the code. See [IMPLEMENTATION](IMPLEMENTATION.md) for the per-file hazards.
 ## Roadmap
 
 - **v1** — publish/consume, retries + backoff, DLQ, atomic Lua moves, the
-  `donkeyq:registry` set, typed bodies, connection resilience, graceful shutdown,
+  `xstreamq:registry` set, typed bodies, connection resilience, graceful shutdown,
   `healthy()`, atomic redrive/purge, `startFrom`, `compact`, opt-in dedupe, and
   the ops CLI.
 - **v2** — a mountable web dashboard (queue depths, PEL, peek, DLQ contents); its
   redrive/purge buttons call the atomic API that already ships in v1. The
-  `donkeyq:registry` set exists in v1 precisely so the dashboard can enumerate
+  `xstreamq:registry` set exists in v1 precisely so the dashboard can enumerate
   without `SCAN`.
 - **later** — scheduled / delayed delivery via a timestamp-scored ZSET + poller,
   which gives both Sidekiq-style scheduled jobs and SQS-style delay queues from

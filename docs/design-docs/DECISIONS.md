@@ -32,10 +32,10 @@ mandatory, not an optimisation — see [DESIGN](DESIGN.md#1-one-connection-per-b
 ### 3. `ioredis` is a peer dependency, and an existing client can be passed in — 2026-08-01
 
 Most consumers of this package already have an `ioredis` client. Making it a peer
-avoids a duplicated copy and version skew, and lets `new DonkeyQ({ redis })`
+avoids a duplicated copy and version skew, and lets `new XStreamQ({ redis })`
 accept a pre-configured client (TLS, sentinel, whatever the app already solved).
 
-When a client is passed in, donkeyq still `duplicate()`s it for each blocking
+When a client is passed in, xstreamq still `duplicate()`s it for each blocking
 loop — the head-of-line rule is not negotiable — and it does **not** close a
 client it did not create.
 
@@ -131,29 +131,29 @@ A queue library gets embedded in whatever the user already has, which in 2026
 still includes plenty of CJS. Dual publish via `tsdown`/`tsup`. Node 20 is the
 floor (`AbortSignal.timeout`, stable `node:test`-era baseline).
 
-### 14. Published to npm as `donkeyq`; repo stays `donkeyq-ts` — 2026-08-01
+### 14. Published to npm as `xstreamq`; repo stays `xstreamq-ts` — 2026-08-01
 
 Verified free on the registry, 2026-08-01. **Confirmed by Rocky the same day.**
 
-The directory and GitHub repo are `donkeyq-ts`, which says at a glance what the
-implementation is. The published package and the import name are `donkeyq`. The
-class stays `DonkeyQ`.
+The directory and GitHub repo are `xstreamq-ts`, which says at a glance what the
+implementation is. The published package and the import name are `xstreamq`. The
+class stays `XStreamQ`.
 
-`package.json` was scaffolded by `npm init` and still says `donkeyq-ts` /
+`package.json` was scaffolded by `npm init` and still says `xstreamq-ts` /
 `type: commonjs` / `main: index.js` — all three change in M1.
 
-### 15. donkeyq ships standalone; people-pro is not in scope — 2026-08-01
+### 15. xstreamq ships standalone; people-pro is not in scope — 2026-08-01
 
 The work was *motivated* by people-pro's M10 notifications queue, but the goal is
 now a published library on its own terms. No feature is justified by "people-pro
 needs it", and no milestone here is blocked on that repo.
 
 Practically: the target is M9 (publish to npm), and the scope in #11 is the whole
-spec. Wiring donkeyq into people-pro becomes a task in *people-pro's* plan, after
+spec. Wiring xstreamq into people-pro becomes a task in *people-pro's* plan, after
 this ships.
 
 This also means **these docs are the only handoff.** The work happens in a
-different project directory from the one where donkeyq was first discussed, so
+different project directory from the one where xstreamq was first discussed, so
 nothing carries over implicitly. Anything load-bearing gets written down here.
 
 ### 16. Result at the seams; plain sequential code inside the loops — 2026-08-01
@@ -183,7 +183,7 @@ assignability against the real thing; nothing ships referencing it.
 ### 18. Nothing in a public module may be exported as `then` — 2026-08-01
 
 A module that exports `then` makes its own namespace object a thenable, so
-`await import('donkeyq')` invokes it as `then(resolve, reject)` and the import
+`await import('xstreamq')` invokes it as `then(resolve, reject)` and the import
 **never settles**. Found the hard way in M2: the Result helper was called `then`,
 and every importer — including the test runner — hung with no error.
 
@@ -208,7 +208,7 @@ fail.
 The only incompatibility was typing: ioredis 6's constructor overloads declare
 several options as non-`undefined` while `RedisOptions` declares them optional,
 which `exactOptionalPropertyTypes` rejects. `connection.ts` names the one
-constructor signature donkeyq uses and asserts it there, in one place.
+constructor signature xstreamq uses and asserts it there, in one place.
 
 ### 20. No idle health-check PING — 2026-08-01
 
@@ -276,7 +276,7 @@ rather than at 3am.
 `maxRetries: null` remains the explicit way to say "retry forever, no DLQ" — an
 intent, not an omission.
 
-### 24. The ops algorithms live in `ops.ts`, not on `DonkeyQ` — 2026-08-03
+### 24. The ops algorithms live in `ops.ts`, not on `XStreamQ` — 2026-08-03
 
 A deliberate deviation from the module layout in
 [DESIGN](DESIGN.md#6-module-layout), which put inspection and ops in
@@ -288,14 +288,14 @@ stream that shrinks underneath it. Both are worth testing against a client rathe
 than a whole started queue, and neither has anything to do with lifecycle.
 
 So `ops.ts` holds the logic as free functions over a `ScriptedRedis`, and
-`DonkeyQ` keeps the public methods as thin delegations that apply `keys.*` first.
+`XStreamQ` keeps the public methods as thin delegations that apply `keys.*` first.
 Every function in `ops.ts` takes an explicit **key**, never a user-facing stream
 name — key derivation stays in `keys.ts`, so no second naming scheme can grow in
 there.
 
 ### 25. The registry stores JSON members, not delimited strings — 2026-08-03
 
-`donkeyq:registry` is a set of `{"stream":"orders","group":"svc"}`.
+`xstreamq:registry` is a set of `{"stream":"orders","group":"svc"}`.
 
 Both halves are user-chosen strings, so any delimiter collides: a group `b.c` on
 stream `a` is indistinguishable from a group `c` on stream `a.b`. JSON also reads
@@ -514,7 +514,7 @@ Built separately, `dist/bin.js` inlined the entire library: the tarball shipped
 unpacked, with `bin.js` at 11.6kB.
 
 Splitting rather than making the CLI import the published package: a
-self-referencing `donkeyq` specifier, a relative external, or a `dist/index.js`
+self-referencing `xstreamq` specifier, a relative external, or a `dist/index.js`
 marked external each behave differently across dev, test and dual publish, and
 getting it wrong ships a `bin` that cannot find its own library. The bundler
 already solves this and it needs no change to any source file.

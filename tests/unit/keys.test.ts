@@ -72,7 +72,7 @@ describe('dedupe keys', () => {
 
 describe('registry', () => {
   it('is a fixed key so ops can enumerate without SCAN', () => {
-    expect(REGISTRY_KEY).toBe('donkeyq:registry');
+    expect(REGISTRY_KEY).toBe('xstreamq:registry');
   });
 
   it('round-trips a (stream, group) pair', () => {

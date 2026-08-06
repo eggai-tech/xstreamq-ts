@@ -8,7 +8,7 @@ stays short.
 
 ### 2026-08-01 — Repo opened, docs written
 
-`~/Workspace/01-node/donkeyq-ts` created. No code yet. Wrote the design set:
+`~/Workspace/01-node/xstreamq-ts` created. No code yet. Wrote the design set:
 
 - [DESIGN.md](DESIGN.md) — the Redis model (stream, consumer group, PEL, ack,
   plus the reclaim loop) and the TypeScript architecture: the connection topology
@@ -27,8 +27,8 @@ ships to Node; this library lives exactly where Bun and Node semantics differ),
 and **the whole v1 scope before publishing**.
 
 Rocky reviewed the same day and confirmed three things, now folded in: take the
-npm name `donkeyq` and keep the repo `donkeyq-ts` (#14), the all-milliseconds
-option naming (#4), and — the scope change — **publish donkeyq on its own terms
+npm name `xstreamq` and keep the repo `xstreamq-ts` (#14), the all-milliseconds
+option naming (#4), and — the scope change — **publish xstreamq on its own terms
 first; people-pro is out of scope** (#15). M10 (wire into people-pro) is dropped
 from this plan; M9, publishing, is the finish line.
 
@@ -44,7 +44,7 @@ The toolchain, and nothing else. `bun run check` (lua-sync → lint → format �
 typecheck → test) is green, `bun run build` emits ESM + CJS + both `.d.ts`
 flavours, and CI runs the same gate on Node 20/22/24 against a real Redis.
 
-- **`package.json`** — now `donkeyq` 0.1.0, `type: module`, conditional exports
+- **`package.json`** — now `xstreamq` 0.1.0, `type: module`, conditional exports
   with a `.d.cts` for the `require` branch, `engines.node >= 20`, `ioredis` as a
   peer (and a devDependency, so tests have one). The `bin` entry lands with the
   CLI in M8 rather than pointing at a file that does not exist yet.
@@ -60,7 +60,7 @@ flavours, and CI runs the same gate on Node 20/22/24 against a real Redis.
 - **Tests** — Vitest on Node. Split by directory (`tests/unit`,
   `tests/integration`) rather than by tag, and `fileParallelism` is off because
   integration files share one Redis. `tests/helpers/redis.ts` owns
-  `DONKEYQ_TEST_REDIS_URL` (default `redis://localhost:6399`) and the
+  `XSTREAMQ_TEST_REDIS_URL` (default `redis://localhost:6399`) and the
   skip-when-unreachable probe; both paths were exercised. `docker-compose.yml`
   runs Redis 7 with AOF on — the durability posture the guarantees assume, so the
   suite runs against what we tell operators to deploy.
@@ -78,7 +78,7 @@ The pure base, no Redis. 86 tests, all green.
   and the short-circuiting `pipe` / `pipeAsync` (DECISIONS #16). New
   infrastructure, not a port of anything: seams return Results, the two
   background loops will stay plain sequential code.
-- **`errors.ts`** — `DonkeyQError` and, under it, `EncodeError`, `DecodeError`,
+- **`errors.ts`** — `XStreamQError` and, under it, `EncodeError`, `DecodeError`,
   `ValidationError` (carrying its issues), `UnredrivableError`.
 - **`keys.ts`** — the hash-tagged names. The test that matters asserts every key
   one subscription touches shares one tag, since the atomic script may only span
@@ -119,14 +119,14 @@ First code that talks to Redis. 130 tests green, 22 of them integration.
   `fieldsToObject`, `toEntries` (null-safe, because `XREADGROUP` returns `null`
   on block timeout where an empty list is the easy assumption), and `compareIds`
   for the numeric `(ms, seq)` ordering.
-- **`client.ts`** — `DonkeyQ` with `start` / `stop` / `publish` / `streamLength`
+- **`client.ts`** — `XStreamQ` with `start` / `stop` / `publish` / `streamLength`
   / `peek`. `publish` composes its two fallible steps (validate, encode) with
   `pipeAsync`. Consumers, subscriptions and the registry write are M4/M6.
 - **`logger.ts`** — four levels, silent by default, with a `consoleLogger` for
   when you want output.
 
 **The public API throws; the inside works in Results.** A public method rejects
-with a `DonkeyQError` rather than returning a Result, because that is what
+with an `XStreamQError` rather than returning a Result, because that is what
 `await` in a user's code expects. This is DECISIONS #16's boundary — the Result
 plumbing stops at the class surface.
 
@@ -189,7 +189,7 @@ blocking read has to actually idle.
 ### 2026-08-01 — M5: the reclaimer
 
 Retries, backoff, the retry stream and the DLQ. 204 tests green on both ioredis
-majors. **donkeyq now does the thing it exists to do**: a failed message is
+majors. **xstreamq now does the thing it exists to do**: a failed message is
 redelivered and, eventually, parked in a DLQ instead of lost.
 
 - **`reclaimer.ts`** — the PEL scan with exclusive-range pagination, the backoff
@@ -228,7 +228,7 @@ Everything a human reaches for when something has gone wrong. 253 tests green.
 - **`client.ts`** — the public methods: `pending`, `lag`, `groups`, `depth`,
   `dlqLength`, `dlqMessages`, `redrive`, `redriveAll`, `purge`, `purgeAll`,
   `compact`, `compactRetry`, `registered`, `health`, `healthy`. Plus the
-  `donkeyq:registry` write on activation, best-effort per H10.
+  `xstreamq:registry` write on activation, best-effort per H10.
 - **`connection.ts`** — `isNoGroup` / `isBusyGroup` / `isNoSuchKey`, replacing
   three hand-rolled copies of the same `message.includes` check.
 - **`replies.ts`** — `successorId`, in BigInt because a stream sequence is a
@@ -250,7 +250,7 @@ marks its own exit in a `.finally`.
 The second one the new test found by failing: the crash handler each loop
 attaches at creation logs through the **user-supplied** logger seam, so a logger
 that throws turned the one handler holding a dead loop's rejection into an
-unhandled rejection — crashing the process on a failure donkeyq had already
+unhandled rejection — crashing the process on a failure xstreamq had already
 contained. Both handlers now guard their own log call.
 
 **Three things the API says out loud** (DECISIONS #25, #26, #27): the registry
@@ -297,7 +297,7 @@ message rather than an impossible demand.
 **A test I wrote against the wrong model.** The first version of the
 ack-that-never-landed test used `XCLAIM` to hand a pending entry to a second
 consumer, and timed out: the loops read with `>`, which never returns a PEL
-entry. Every redelivery in donkeyq is a *new* entry stamped with `oid`, which the
+entry. Every redelivery in xstreamq is a *new* entry stamped with `oid`, which the
 reclaimer's Lua produces. The rewritten tests write that stamped copy, and the
 contrast is the assertion worth having — the same redelivery runs the handler
 twice with dedupe off and once with it on.
@@ -331,7 +331,7 @@ something.
 
 ### 2026-08-03 — M8: the CLI
 
-`donkeyq` as an executable. 315 tests green, and the package still has **zero
+`xstreamq` as an executable. 315 tests green, and the package still has **zero
 runtime dependencies**.
 
 - **`cli.ts`** — `run(argv, io)` returning an exit code: `ls`, `depth`,
@@ -364,7 +364,7 @@ named. Library warnings are routed to stderr so `--json` on stdout stays
 parseable.
 
 **A CLI smoke test found test pollution, not a product bug.** Running
-`donkeyq ls` against the dev Redis by hand printed 295 registered pairs: the
+`xstreamq ls` against the dev Redis by hand printed 295 registered pairs: the
 registry is a fixed key with no TTL that every `subscribe` writes to, and it was
 the one key no test cleaned up. Now cleared once in a vitest `globalSetup`
 teardown — a whole-run concern rather than five `afterAll`s. Nothing about the
@@ -455,17 +455,17 @@ still free on the registry, re-checked today.
 
 ### 2026-08-03 — M9: published 🎉
 
-**`donkeyq@0.1.0` is on npm.** The finish line set in DECISIONS #15, reached.
+**`xstreamq@0.1.0` is on npm.** The finish line set in DECISIONS #15, reached.
 
 ```
-donkeyq@0.1.0 | MIT | deps: none | versions: 1
-unpacked 251.2 kB · bin: donkeyq
-https://github.com/rocky-jaiswal/donkeyq-ts
+xstreamq@0.1.0 | MIT | deps: none | versions: 1
+unpacked 251.2 kB · bin: xstreamq
+https://github.com/rocky-jaiswal/xstreamq-ts
 ```
 
 Verified from the registry rather than from a local tarball: a fresh `npm init`,
-`npm install donkeyq ioredis`, then subscribe → publish → consume round trip on
-Node, plus `npx donkeyq depth` reading the same queue back. ESM and CJS both
+`npm install xstreamq ioredis`, then subscribe → publish → consume round trip on
+Node, plus `npx xstreamq depth` reading the same queue back. ESM and CJS both
 resolve, and `deps: none` is on the package page.
 
 `prepublishOnly` did its job — check, build, and the tarball smoke test all ran

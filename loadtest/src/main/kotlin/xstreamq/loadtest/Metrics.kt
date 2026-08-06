@@ -1,4 +1,4 @@
-package donkeyq.loadtest
+package xstreamq.loadtest
 
 import org.HdrHistogram.ConcurrentHistogram
 import org.HdrHistogram.Histogram

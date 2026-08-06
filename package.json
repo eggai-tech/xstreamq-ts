@@ -1,5 +1,5 @@
 {
-  "name": "donkeyq",
+  "name": "xstreamq",
   "version": "0.1.0",
   "description": "A cheap SQS on Redis with at-least-once delivery, retries, exponential backoff, and a dead-letter queue for projects that already run Redis.",
   "license": "MIT",
@@ -16,15 +16,15 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/rocky-jaiswal/donkeyq-ts.git"
+    "url": "git+https://github.com/rocky-jaiswal/xstreamq-ts.git"
   },
   "bugs": {
-    "url": "https://github.com/rocky-jaiswal/donkeyq-ts/issues"
+    "url": "https://github.com/rocky-jaiswal/xstreamq-ts/issues"
   },
-  "homepage": "https://github.com/rocky-jaiswal/donkeyq-ts",
+  "homepage": "https://github.com/rocky-jaiswal/xstreamq-ts",
   "type": "module",
   "bin": {
-    "donkeyq": "./dist/bin.js"
+    "xstreamq": "./dist/bin.js"
   },
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",

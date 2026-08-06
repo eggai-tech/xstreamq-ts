@@ -45,7 +45,7 @@ export interface HandlerContext {
    * Aborted when a graceful shutdown's drain timeout expires.
    *
    * Pass it to your own I/O and the handler stops promptly. Ignore it and the
-   * handler runs to completion, orphaned, while shutdown proceeds — donkeyq
+   * handler runs to completion, orphaned, while shutdown proceeds — xstreamq
    * cannot cancel it (DECISIONS #7).
    */
   readonly signal: AbortSignal;
@@ -264,7 +264,7 @@ export class Consumer {
     // Either no drain was asked for, or the handler overran. Abort its signal; a
     // cooperative handler stops promptly, an uncooperative one keeps running and
     // we proceed without it.
-    inflight.controller.abort(new Error('donkeyq: drain timeout expired'));
+    inflight.controller.abort(new Error('xstreamq: drain timeout expired'));
     if (drainTimeoutMs > 0) {
       this.#logger.warn('handler did not finish within the drain timeout; continuing shutdown', {
         stream: this.#stream,

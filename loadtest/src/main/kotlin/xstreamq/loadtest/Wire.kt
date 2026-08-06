@@ -1,16 +1,16 @@
-package donkeyq.loadtest
+package xstreamq.loadtest
 
 /**
- * donkeyq's on-the-wire contract, reimplemented from the outside.
+ * xstreamq's on-the-wire contract, reimplemented from the outside.
  *
- * This file is the whole reason a Kotlin producer is possible at all. donkeyq
+ * This file is the whole reason a Kotlin producer is possible at all. xstreamq
  * documents its stream envelope as an **open contract** (see `src/envelope.ts`):
  * a foreign producer may write a bare `{b: <json>}` entry and the TypeScript
  * consumer will decode it, defaulting `rc` to 0. So the load generator does not
  * need to embed Node — it speaks the format directly.
  *
  * Both halves below mirror TypeScript sources. If either drifts, the load test
- * silently stops testing donkeyq and starts testing a fiction:
+ * silently stops testing xstreamq and starts testing a fiction:
  *   - fields  ← src/envelope.ts   (FIELD_BODY, FIELD_RETRY, ...)
  *   - keys    ← src/keys.ts       (streamKey, retryKey, dlqKey, retryGroup)
  */
@@ -39,8 +39,8 @@ object Keys {
     /** The consumer group that reads the retry stream. */
     fun retryGroup(group: String): String = "$group-retry"
 
-    /** The set donkeyq registers every known (stream, group) in. */
-    const val REGISTRY = "donkeyq:registry"
+    /** The set xstreamq registers every known (stream, group) in. */
+    const val REGISTRY = "xstreamq:registry"
 }
 
 /**
@@ -49,7 +49,7 @@ object Keys {
  * Everything the harness needs to audit a run lives in the **body**, not in
  * headers, and that is deliberate. `reclaim.lua` copies every field verbatim and
  * only ever rewrites `rc` / stamps `oid`, so both would in fact survive a
- * retry — but the body is the field donkeyq treats as load-bearing, and a body
+ * retry — but the body is the field xstreamq treats as load-bearing, and a body
  * that fails to decode is the documented poison signal. Auditing on the same
  * field the system under test considers authoritative keeps the accounting
  * honest.

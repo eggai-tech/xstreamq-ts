@@ -8,12 +8,12 @@
  */
 import { z } from 'zod';
 
-import { DonkeyQ } from '../../src/index.js';
+import { XStreamQ } from '../../src/index.js';
 
 declare const processOrder: (body: unknown) => Promise<void>;
 
 const Order = z.object({ id: z.number(), total: z.number() });
-const dq = new DonkeyQ({ url: 'redis://localhost:6379' });
+const dq = new XStreamQ({ url: 'redis://localhost:6379' });
 
 export const quickStart = async (): Promise<void> => {
   await dq.subscribe(

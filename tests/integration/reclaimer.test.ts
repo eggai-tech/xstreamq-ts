@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type Redis from 'ioredis';
 
-import { DonkeyQ } from '../../src/client.js';
+import { XStreamQ } from '../../src/client.js';
 import { decodeLenient } from '../../src/envelope.js';
 import * as keys from '../../src/keys.js';
 import { silentLogger } from '../../src/logger.js';
@@ -257,7 +257,7 @@ describe.skipIf(!available)('the reclaimer', () => {
     });
 
     /**
-     * The only path in donkeyq that loses a message, so it gets a test that says
+     * The only path in xstreamq that loses a message, so it gets a test that says
      * so out loud.
      *
      * An entry trimmed out of the stream while still pending leaves a dangling
@@ -483,7 +483,7 @@ describe.skipIf(!available)('retry and DLQ end to end', () => {
 
   it('redelivers a failed message, then gives up on it into the DLQ', async () => {
     const name = stream('e2e');
-    const dq = new DonkeyQ({ url: TEST_REDIS_URL });
+    const dq = new XStreamQ({ url: TEST_REDIS_URL });
     const attempts: number[] = [];
     const dead: [unknown, string, number][] = [];
 
@@ -524,7 +524,7 @@ describe.skipIf(!available)('retry and DLQ end to end', () => {
 
   it('stops retrying as soon as the handler succeeds', async () => {
     const name = stream('recovers');
-    const dq = new DonkeyQ({ url: TEST_REDIS_URL });
+    const dq = new XStreamQ({ url: TEST_REDIS_URL });
     const attempts: number[] = [];
 
     await dq.subscribe(
@@ -557,7 +557,7 @@ describe.skipIf(!available)('retry and DLQ end to end', () => {
   // the library, so it gets a test that says so out loud.
   it('never retries when retryOnIdleMs is not set: the message parks in the PEL', async () => {
     const name = stream('no-retries');
-    const dq = new DonkeyQ({ url: TEST_REDIS_URL });
+    const dq = new XStreamQ({ url: TEST_REDIS_URL });
     const attempts: number[] = [];
 
     await dq.subscribe(

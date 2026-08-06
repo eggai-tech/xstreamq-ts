@@ -1,7 +1,7 @@
 /**
  * Runs the consumer fleet, optionally killing it at random, and owns the tally.
  *
- * Chaos mode is the sharpest test donkeyq has: SIGKILL a worker holding
+ * Chaos mode is the sharpest test xstreamq has: SIGKILL a worker holding
  * delivered-but-unacked messages and see whether the visibility timeout actually
  * brings them back. SIGKILL specifically — no handler, no drain, no chance to
  * ack — because that is the failure the pending-entries list exists for.
@@ -31,7 +31,7 @@ import { dlqKey } from '../../src/keys.js';
 import { KEYS, LedgerReader, type Tally } from './ledger.js';
 
 const USAGE = `
-donkeyq load harness — consumer fleet with optional chaos
+xstreamq load harness — consumer fleet with optional chaos
 
   bun run loadtest/harness/supervisor.ts [options]
 

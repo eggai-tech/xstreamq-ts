@@ -16,7 +16,7 @@ export default defineConfig([
     external: ['ioredis'],
     // Name the shared chunk after the package. It is what a user sees in a
     // stack trace, and the default names it after whichever module led.
-    outputOptions: { chunkFileNames: 'donkeyq-[hash].js' },
+    outputOptions: { chunkFileNames: 'xstreamq-[hash].js' },
   },
   // CJS is library-only: the `bin` is ESM, and nothing `require`s a CLI.
   // `dts` here is what emits the `.d.cts` the `require` branch of `exports`

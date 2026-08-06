@@ -1,7 +1,7 @@
 /**
- * The one place donkeyq creates a Redis client.
+ * The one place xstreamq creates a Redis client.
  *
- * Every client donkeyq opens — the main publish/inspect client, each consumer's
+ * Every client xstreamq opens — the main publish/inspect client, each consumer's
  * dedicated blocking-read connection, the reclaimer's — is built here. Routing
  * all client creation through a single factory is a deliberate structural
  * guarantee: it makes it *impossible* to spawn a connection that isn't resilient
@@ -38,7 +38,7 @@ const MAX_SANE_BLOCK_MS = 2_000;
 const isUnixSocket = (url: string): boolean => url.startsWith('unix://');
 
 /**
- * donkeyq's resilient defaults for a given URL.
+ * xstreamq's resilient defaults for a given URL.
  *
  * Kept separate from {@link createClient} so the defaults can be asserted
  * without opening a socket.
@@ -67,13 +67,13 @@ const warnOnCommandTimeout = (options: RedisOptions, logger: Logger | undefined)
 };
 
 export interface CreateClientOptions {
-  /** ioredis options, layered over donkeyq's resilient defaults. */
+  /** ioredis options, layered over xstreamq's resilient defaults. */
   redisOptions?: RedisOptions;
   logger?: Logger;
 }
 
 /**
- * The one constructor signature donkeyq uses, stated once.
+ * The one constructor signature xstreamq uses, stated once.
  *
  * ioredis 5 and 6 both accept `(url, RedisOptions)`, but ioredis 6's overloads
  * type several options as non-`undefined` while `RedisOptions` itself declares
@@ -84,7 +84,7 @@ export interface CreateClientOptions {
 type RedisConstructor = new (url: string, options: RedisOptions) => Redis;
 const RedisClient = Redis as unknown as RedisConstructor;
 
-/** Create a Redis client with donkeyq's resilient defaults. */
+/** Create a Redis client with xstreamq's resilient defaults. */
 export const createClient = (url: string, options: CreateClientOptions = {}): Redis => {
   const merged: RedisOptions = { ...defaultOptions(url), ...options.redisOptions };
   warnOnCommandTimeout(merged, options.logger);
@@ -137,14 +137,14 @@ export type ReclaimReply = [string, string | number];
 export type RedriveReply = [string] | [string, string];
 
 /**
- * A client with donkeyq's Lua scripts registered as commands.
+ * A client with xstreamq's Lua scripts registered as commands.
  *
  * `defineCommand` gives EVALSHA with an automatic EVAL fallback on NOSCRIPT, so
  * a Redis that has never seen the script (or was restarted) recovers without us
  * tracking SHAs.
  */
 export interface ScriptedRedis extends Redis {
-  donkeyqReclaim(
+  xstreamqReclaim(
     source: string,
     retryStream: string,
     dlqStream: string,
@@ -154,7 +154,7 @@ export interface ScriptedRedis extends Redis {
     maxRetries: string,
     retryMaxLen: string,
   ): Promise<ReclaimReply>;
-  donkeyqRedrive(dlqStream: string, sourceStream: string, id: string): Promise<RedriveReply>;
+  xstreamqRedrive(dlqStream: string, sourceStream: string, id: string): Promise<RedriveReply>;
 }
 
 /**
@@ -164,7 +164,7 @@ export interface ScriptedRedis extends Redis {
  * call on a duplicated connection.
  */
 export const registerScripts = (client: Redis): ScriptedRedis => {
-  client.defineCommand('donkeyqReclaim', { numberOfKeys: 3, lua: RECLAIM_LUA });
-  client.defineCommand('donkeyqRedrive', { numberOfKeys: 2, lua: REDRIVE_LUA });
+  client.defineCommand('xstreamqReclaim', { numberOfKeys: 3, lua: RECLAIM_LUA });
+  client.defineCommand('xstreamqRedrive', { numberOfKeys: 2, lua: REDRIVE_LUA });
   return client as ScriptedRedis;
 };

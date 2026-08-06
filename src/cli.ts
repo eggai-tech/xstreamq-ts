@@ -18,8 +18,8 @@
 
 import { parseArgs } from 'node:util';
 
-import { DonkeyQ, type QueueDepth } from './client.js';
-import { DonkeyQError } from './errors.js';
+import { XStreamQ, type QueueDepth } from './client.js';
+import { XStreamQError } from './errors.js';
 import type { Message } from './envelope.js';
 import type { Logger } from './logger.js';
 import type { PendingSummary, RedriveReport } from './ops.js';
@@ -42,13 +42,13 @@ export interface CliIo {
   confirm: (question: string) => Promise<boolean>;
 }
 
-const USAGE = `donkeyq — ops for a Redis Streams queue
+const USAGE = `xstreamq — ops for a Redis Streams queue
 
 Usage
-  donkeyq <command> [arguments] [options]
+  xstreamq <command> [arguments] [options]
 
 Inspect
-  ls                                 every (stream, group) donkeyq has registered
+  ls                                 every (stream, group) xstreamq has registered
   depth <stream> <group>             sizes across the stream, its retry and its DLQ
   pending <stream> <group>           what is delivered but not yet acked, and to whom
   peek <stream>                      read entries without consuming them
@@ -64,7 +64,7 @@ Maintain
                                      with a group, its retry stream too
 
 Options
-  --url <url>     Redis URL (default: $DONKEYQ_URL, else redis://localhost:6379)
+  --url <url>     Redis URL (default: $XSTREAMQ_URL, else redis://localhost:6379)
   --registry <k>  registry set key, if the app configured a non-default one
   --count <n>     entries to read, for peek and dlq ls (default: 10)
   --limit <n>     dead letters to redrive, for dlq redrive (default: all)
@@ -182,7 +182,7 @@ const renderRedrive = (report: RedriveReport): string => {
 // -- commands ------------------------------------------------------------
 
 interface Context {
-  dq: DonkeyQ;
+  dq: XStreamQ;
   io: CliIo;
   positionals: string[];
   count: number;
@@ -348,7 +348,7 @@ export const run = async (argv: string[], io: CliIo): Promise<number> => {
   } catch (error) {
     // parseArgs throws on an unknown flag, which is a usage problem, not a crash.
     io.err(error instanceof Error ? error.message : String(error));
-    io.err('\nRun `donkeyq --help` for usage.');
+    io.err('\nRun `xstreamq --help` for usage.');
     return EXIT_USAGE;
   }
 
@@ -366,19 +366,19 @@ export const run = async (argv: string[], io: CliIo): Promise<number> => {
 
   const handler = commands[command];
   if (handler === undefined) {
-    io.err(`unknown command '${command}'\n\nRun \`donkeyq --help\` for usage.`);
+    io.err(`unknown command '${command}'\n\nRun \`xstreamq --help\` for usage.`);
     return EXIT_USAGE;
   }
 
-  let dq: DonkeyQ | undefined;
+  let dq: XStreamQ | undefined;
   try {
     const count = numeric(values.count, 'count', 10);
     const limit = values.limit === undefined ? undefined : numeric(values.limit, 'limit', 0);
 
-    dq = new DonkeyQ({
-      url: values.url ?? process.env['DONKEYQ_URL'] ?? 'redis://localhost:6379',
+    dq = new XStreamQ({
+      url: values.url ?? process.env['XSTREAMQ_URL'] ?? 'redis://localhost:6379',
       logger: cliLogger(io),
-      // Only override when asked: `DonkeyQ` owns the default, and repeating it
+      // Only override when asked: `XStreamQ` owns the default, and repeating it
       // here is how the two drift apart.
       ...(values.registry === undefined ? {} : { registryKey: values.registry }),
     });
@@ -387,13 +387,13 @@ export const run = async (argv: string[], io: CliIo): Promise<number> => {
     return await handler({ dq, io, positionals: rest, count, limit, json: values.json, yes: values.yes });
   } catch (error) {
     if (error instanceof UsageError) {
-      io.err(`${error.message}\n\nRun \`donkeyq --help\` for usage.`);
+      io.err(`${error.message}\n\nRun \`xstreamq --help\` for usage.`);
       return EXIT_USAGE;
     }
 
-    // A DonkeyQError is already phrased for a human; anything else gets its
+    // An XStreamQError is already phrased for a human; anything else gets its
     // message, because a stack trace is not what an operator needs at 3am.
-    io.err(error instanceof DonkeyQError || error instanceof Error ? error.message : String(error));
+    io.err(error instanceof XStreamQError || error instanceof Error ? error.message : String(error));
     return EXIT_FAILURE;
   } finally {
     // Always, or the CLI hangs on an open socket instead of exiting.

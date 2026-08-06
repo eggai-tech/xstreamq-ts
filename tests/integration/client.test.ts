@@ -2,16 +2,16 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type Redis from 'ioredis';
 import { z } from 'zod';
 
-import { DonkeyQ } from '../../src/client.js';
-import { DonkeyQError, ValidationError } from '../../src/errors.js';
+import { XStreamQ } from '../../src/client.js';
+import { XStreamQError, ValidationError } from '../../src/errors.js';
 import * as keys from '../../src/keys.js';
 import { registerScripts } from '../../src/connection.js';
 import { redisAvailable, testClient, TEST_REDIS_URL, uniqueStream } from '../helpers/redis.js';
 
 const available = await redisAvailable();
 
-describe.skipIf(!available)('DonkeyQ against a real Redis', () => {
-  let dq: DonkeyQ;
+describe.skipIf(!available)('XStreamQ against a real Redis', () => {
+  let dq: XStreamQ;
   let inspector: Redis;
   const created: string[] = [];
 
@@ -24,7 +24,7 @@ describe.skipIf(!available)('DonkeyQ against a real Redis', () => {
   beforeAll(async () => {
     inspector = testClient();
     await inspector.connect();
-    dq = new DonkeyQ({ url: TEST_REDIS_URL });
+    dq = new XStreamQ({ url: TEST_REDIS_URL });
     await dq.start();
   });
 
@@ -132,7 +132,7 @@ describe.skipIf(!available)('DonkeyQ against a real Redis', () => {
       const circular: Record<string, unknown> = {};
       circular['self'] = circular;
 
-      await expect(dq.publish(name, circular)).rejects.toBeInstanceOf(DonkeyQError);
+      await expect(dq.publish(name, circular)).rejects.toBeInstanceOf(XStreamQError);
       expect(await dq.streamLength(name)).toBe(0);
     });
   });
@@ -190,13 +190,13 @@ describe.skipIf(!available)('DonkeyQ against a real Redis', () => {
 
 describe.skipIf(!available)('lifecycle', () => {
   it('refuses to publish before start(), with an error that says why', async () => {
-    const dq = new DonkeyQ({ url: TEST_REDIS_URL });
+    const dq = new XStreamQ({ url: TEST_REDIS_URL });
 
     await expect(dq.publish('orders', { id: 1 })).rejects.toThrow(/not started/);
   });
 
   it('start() is idempotent', async () => {
-    const dq = new DonkeyQ({ url: TEST_REDIS_URL });
+    const dq = new XStreamQ({ url: TEST_REDIS_URL });
     await dq.start();
     await dq.start();
 
@@ -206,7 +206,7 @@ describe.skipIf(!available)('lifecycle', () => {
   });
 
   it('closes a client it opened itself', async () => {
-    const dq = new DonkeyQ({ url: TEST_REDIS_URL });
+    const dq = new XStreamQ({ url: TEST_REDIS_URL });
     await dq.start();
     await dq.publish(uniqueStream('own'), { id: 1 });
     await dq.stop();
@@ -214,12 +214,12 @@ describe.skipIf(!available)('lifecycle', () => {
     await expect(dq.publish('orders', { id: 1 })).rejects.toThrow(/not started/);
   });
 
-  // The caller may still be using the client they handed over, so donkeyq must
+  // The caller may still be using the client they handed over, so xstreamq must
   // not close it (DECISIONS #3).
   it('leaves a caller-supplied client open after stop()', async () => {
     const provided = testClient();
     await provided.connect();
-    const dq = new DonkeyQ({ redis: provided });
+    const dq = new XStreamQ({ redis: provided });
 
     await dq.start();
     await dq.stop();
@@ -231,7 +231,7 @@ describe.skipIf(!available)('lifecycle', () => {
   it('publishes through a caller-supplied client', async () => {
     const provided = testClient();
     await provided.connect();
-    const dq = new DonkeyQ({ redis: provided });
+    const dq = new XStreamQ({ redis: provided });
     const name = uniqueStream('provided');
 
     await dq.start();
@@ -259,15 +259,15 @@ describe.skipIf(!available)('script registration', () => {
   it('registers both scripts as callable commands', () => {
     const scripted = registerScripts(client);
 
-    expect(typeof scripted.donkeyqReclaim).toBe('function');
-    expect(typeof scripted.donkeyqRedrive).toBe('function');
+    expect(typeof scripted.xstreamqReclaim).toBe('function');
+    expect(typeof scripted.xstreamqRedrive).toBe('function');
   });
 
   it('runs the redrive script server-side, and it is a no-op on a missing entry', async () => {
     const scripted = registerScripts(client);
     const name = uniqueStream('redrive');
 
-    const reply = await scripted.donkeyqRedrive(keys.dlqKey(name, 'svc'), keys.streamKey(name), '1-0');
+    const reply = await scripted.xstreamqRedrive(keys.dlqKey(name, 'svc'), keys.streamKey(name), '1-0');
 
     expect(reply[0]).toBe('gone');
     expect(await client.exists(keys.streamKey(name))).toBe(0);

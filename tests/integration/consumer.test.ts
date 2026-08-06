@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type Redis from 'ioredis';
 import { z } from 'zod';
 
-import { DonkeyQ } from '../../src/client.js';
+import { XStreamQ } from '../../src/client.js';
 import type { Message } from '../../src/envelope.js';
 import * as keys from '../../src/keys.js';
 import { pendingCount, redisAvailable, testClient, TEST_REDIS_URL, uniqueStream, waitFor } from '../helpers/redis.js';
@@ -14,12 +14,12 @@ const available = await redisAvailable();
 const FAST = { blockMs: 50, count: 10 } as const;
 
 describe.skipIf(!available)('the consume loop', () => {
-  const queues: DonkeyQ[] = [];
+  const queues: XStreamQ[] = [];
   const streams: string[] = [];
   let inspector: Redis | undefined;
 
-  const queue = (): DonkeyQ => {
-    const dq = new DonkeyQ({ url: TEST_REDIS_URL });
+  const queue = (): XStreamQ => {
+    const dq = new XStreamQ({ url: TEST_REDIS_URL });
     queues.push(dq);
     return dq;
   };
@@ -323,7 +323,7 @@ describe.skipIf(!available)('graceful shutdown', () => {
   // because stop() disconnects the consumer's own socket to interrupt the read.
   it('stops an idle consumer without waiting out the blocking read', async () => {
     const name = stream('fast-stop');
-    const dq = new DonkeyQ({ url: TEST_REDIS_URL });
+    const dq = new XStreamQ({ url: TEST_REDIS_URL });
 
     await dq.subscribe(name, () => {}, { group: 'svc', blockMs: 30_000 });
     await dq.start();
@@ -338,7 +338,7 @@ describe.skipIf(!available)('graceful shutdown', () => {
 
   it('lets an in-flight handler finish and ack within the drain timeout', async () => {
     const name = stream('drain');
-    const dq = new DonkeyQ({ url: TEST_REDIS_URL });
+    const dq = new XStreamQ({ url: TEST_REDIS_URL });
     let finished = false;
 
     await dq.subscribe(
@@ -366,7 +366,7 @@ describe.skipIf(!available)('graceful shutdown', () => {
   // handler is signalled and then left to run while shutdown proceeds.
   it('aborts the signal when a handler overruns, and proceeds without it', async () => {
     const name = stream('overrun');
-    const dq = new DonkeyQ({ url: TEST_REDIS_URL });
+    const dq = new XStreamQ({ url: TEST_REDIS_URL });
     let sawAbort = false;
     let handlerDone = false;
 
@@ -398,7 +398,7 @@ describe.skipIf(!available)('graceful shutdown', () => {
   });
 
   it('is safe to stop twice', async () => {
-    const dq = new DonkeyQ({ url: TEST_REDIS_URL });
+    const dq = new XStreamQ({ url: TEST_REDIS_URL });
     await dq.subscribe(stream('double-stop'), () => {}, { group: 'svc', blockMs: 50 });
     await dq.start();
 
@@ -409,7 +409,7 @@ describe.skipIf(!available)('graceful shutdown', () => {
 
 describe.skipIf(!available)('subscription registration', () => {
   it('brings a subscription live on an already-started queue', async () => {
-    const dq = new DonkeyQ({ url: TEST_REDIS_URL });
+    const dq = new XStreamQ({ url: TEST_REDIS_URL });
     const name = uniqueStream('live');
     const seen: unknown[] = [];
 
@@ -427,7 +427,7 @@ describe.skipIf(!available)('subscription registration', () => {
   });
 
   it('refuses a second subscription on the same (stream, group)', async () => {
-    const dq = new DonkeyQ({ url: TEST_REDIS_URL });
+    const dq = new XStreamQ({ url: TEST_REDIS_URL });
     const name = uniqueStream('dupe');
 
     await dq.subscribe(name, () => {}, { group: 'svc' });

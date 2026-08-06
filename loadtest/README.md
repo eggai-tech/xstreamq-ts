@@ -1,32 +1,32 @@
-# donkeyq load test — Kotlin + virtual threads
+# xstreamq load test — Kotlin + virtual threads
 
-A load generator for [donkeyq](../README.md), written in Kotlin on JDK 21+ virtual threads,
+A load generator for [xstreamq](../README.md), written in Kotlin on JDK 21+ virtual threads,
 publishing straight to Redis while the real TypeScript library consumes — and, in chaos
 mode, while its consumers are being SIGKILLed underneath it.
 
 | | what it is | what it proves |
 |---|---|---|
-| **producer** (Kotlin) | N virtual threads doing blocking `XADD` | how fast donkeyq's stream can be fed, and where the latency actually goes |
+| **producer** (Kotlin) | N virtual threads doing blocking `XADD` | how fast xstreamq's stream can be fed, and where the latency actually goes |
 | **supervisor** (TypeScript) | spawns consumer processes, optionally kills them, owns the tally | no loss under hard kills, and what at-least-once actually costs |
-| **worker** (TypeScript) | one real `DonkeyQ` subscriber process | the system under test |
+| **worker** (TypeScript) | one real `XStreamQ` subscriber process | the system under test |
 
-## Why the producer doesn't import donkeyq
+## Why the producer doesn't import xstreamq
 
 It can't — it's a JVM process. It doesn't need to.
 
-donkeyq documents its stream envelope as an **open contract** (see [`src/envelope.ts`](../src/envelope.ts)):
+xstreamq documents its stream envelope as an **open contract** (see [`src/envelope.ts`](../src/envelope.ts)):
 a foreign producer may write a bare `{b: <json>}` entry and the consumer will decode
-it, defaulting `rc` to 0. So [`Wire.kt`](src/main/kotlin/donkeyq/loadtest/Wire.kt) reimplements the
+it, defaulting `rc` to 0. So [`Wire.kt`](src/main/kotlin/xstreamq/loadtest/Wire.kt) reimplements the
 envelope and key naming from the outside, and the library under test never knows the
 difference.
 
-That is the point. A load test that drove donkeyq's own `publish()` would be measuring
+That is the point. A load test that drove xstreamq's own `publish()` would be measuring
 the library against itself. This one measures it against an independent implementation
 of its own published contract — so if the two ever disagree, the run fails loudly instead
 of agreeing on the same bug.
 
 `Wire.kt` mirrors `src/envelope.ts` and `src/keys.ts`. **If either drifts, this stops
-testing donkeyq and starts testing a fiction.**
+testing xstreamq and starts testing a fiction.**
 
 ## Why virtual threads
 
@@ -155,7 +155,7 @@ threads queueing for 64 sockets, and the fix is a bigger pool, not a bigger Redi
 
 **799 dead letters against a theoretical 781.** With `maxRetries=3` a message must lose the
 coin flip four times, so the expected count is `0.25⁴ × 200,000 = 781`. Observed 799, about
-0.6σ off. `donkeyq dlq ls` confirms every dead letter carries `rc=4` and a stamped `oid`.
+0.6σ off. `xstreamq dlq ls` confirms every dead letter carries `rc=4` and a stamped `oid`.
 
 ### 2. Chaos — 102 workers SIGKILLed mid-flight
 
@@ -201,7 +201,7 @@ never once completed for them:
 1785833383954-0  rc=2  oid=1785833376363-12  {"seq":48016,...}
 ```
 
-**This is the operationally interesting finding.** donkeyq cannot distinguish "the handler
+**This is the operationally interesting finding.** xstreamq cannot distinguish "the handler
 failed" from "the worker died" — both are just an un-acked entry going idle, and both cost
 one retry. A flappy deployment with a low `maxRetries` will therefore dead-letter perfectly
 healthy messages. Nothing is lost (they're in the DLQ, and `redrive` puts them back), but
@@ -220,7 +220,7 @@ The raw duplicate count barely moved (32 → 26) and reading only that would be 
 dedupe run took *more* kills, because dedupe adds round trips, which lengthens every message's
 time in flight and widens the target. Normalised per kill-orphaned message the rate halves.
 
-**Halves, and the "why" is the interesting part.** donkeyq writes the dedupe marker *after* the
+**Halves, and the "why" is the interesting part.** xstreamq writes the dedupe marker *after* the
 handler returns and *before* the ack, so a killed worker has two exposed windows:
 
 ```
@@ -229,7 +229,7 @@ handler returns ──▶ marker written ──▶ XACK
 ```
 
 Both are one round trip wide. Dedupe closes the second and leaves the first open, so the
-duplicate rate halves rather than collapsing. This is exactly what donkeyq's own
+duplicate rate halves rather than collapsing. This is exactly what xstreamq's own
 `dedupeTtlMs` docs claim — "narrows duplicate delivery, it does not remove it" — now with a
 number on it. No setting can close the remaining window; a handler that completed and then
 had its process shot cannot be distinguished from one that never ran.
@@ -265,7 +265,7 @@ the trap.
 Plateaus at 8 processes. Worth predicting rather than just measuring: each delivery costs
 roughly an amortised `XREADGROUP` share, an `XACK`, and the harness's own ledger write — about
 three Redis ops. `44,000 / 3 ≈ 14,600`, which is what came out. **The consumer is bounded by
-Redis's op rate, not by donkeyq or by Node**, and a third of that budget is the harness's
+Redis's op rate, not by xstreamq or by Node**, and a third of that budget is the harness's
 accounting, not the library's.
 
 **Sustained end-to-end**, producer and 8 consumers running together:
@@ -282,13 +282,13 @@ single-threaded Redis, which is why it sits below the 14k drain-only figure.
 
 Every consume number here is a **floor**: the harness adds one Redis round trip per delivery
 for kill-safe accounting, and the handler does nothing at all. A real handler touching a
-database will be the binding constraint long before donkeyq is.
+database will be the binding constraint long before xstreamq is.
 
 ## What this does not cover
 
 - **Consumer throughput as a headline number.** Workers are separate processes now, but
   the Redis ledger adds a round trip per delivery specifically to survive kills. Consume
-  rate here is not donkeyq's ceiling.
+  rate here is not xstreamq's ceiling.
 - **Correlated failure.** Kills are uniform-random and independent. A real bad deploy takes
   every worker down at once, which is a different shape.
 - **Redis itself failing.** No failover, no partition, no `appendfsync` stall. Every number
@@ -307,20 +307,20 @@ database will be the binding constraint long before donkeyq is.
 ```
 loadtest/
   build.gradle.kts
-  src/main/kotlin/donkeyq/loadtest/
+  src/main/kotlin/xstreamq/loadtest/
     Wire.kt        envelope + key naming, mirrored from the TS sources
     Config.kt      CLI parsing
     Producer.kt    the virtual-thread fleet, open-loop pacing
     Metrics.kt     HdrHistogram: pool wait, Redis RTT, service time
-    Observer.kt    stream depth, read the way `donkeyq depth` reads it
+    Observer.kt    stream depth, read the way `xstreamq depth` reads it
     Progress.kt    the consumer's counters, via one Redis key
     Main.kt        wiring, live console, drain wait, report
   harness/
     supervisor.ts  spawns workers, runs chaos, owns the tally
-    worker.ts      one real donkeyq consumer process — the system under test
+    worker.ts      one real xstreamq consumer process — the system under test
     ledger.ts      kill-safe run accounting in Redis bitmaps
 ```
 
 The producer and the supervisor talk through one Redis key
-(`donkeyq:loadtest:progress`), rewritten about once a second, so the producer's console can
+(`xstreamq:loadtest:progress`), rewritten about once a second, so the producer's console can
 show both sides at once.

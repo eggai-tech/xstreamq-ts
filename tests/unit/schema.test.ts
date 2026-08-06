@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { DonkeyQError, ValidationError } from '../../src/errors.js';
+import { XStreamQError, ValidationError } from '../../src/errors.js';
 import { isErr, isOk, ok, type Result } from '../../src/result.js';
 import { resolveSchema, type Schema } from '../../src/schema.js';
 
@@ -36,7 +36,7 @@ describe('resolveSchema', () => {
     const result = resolveSchema(spec as never);
 
     expect(isErr(result)).toBe(true);
-    if (isErr(result)) expect(result.error).toBeInstanceOf(DonkeyQError);
+    if (isErr(result)) expect(result.error).toBeInstanceOf(XStreamQError);
   });
 });
 

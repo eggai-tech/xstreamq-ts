@@ -1,1 +1,1 @@
-rootProject.name = "donkeyq-loadtest"
+rootProject.name = "xstreamq-loadtest"

@@ -5,7 +5,7 @@ import { redisAvailable, testClient, TEST_REDIS_URL, uniqueStream } from '../hel
 
 // M1 has no library code to integration-test yet. What this does test is the
 // harness every later milestone depends on: that the test Redis is reachable and
-// new enough for the features donkeyq needs, and that the suite skips cleanly
+// new enough for the features xstreamq needs, and that the suite skips cleanly
 // instead of failing when it is not.
 const available = await redisAvailable();
 

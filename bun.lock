@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "donkeyq",
+      "name": "xstreamq",
       "devDependencies": {
         "@eslint/js": "^9.25.1",
         "@standard-schema/spec": "^1.0.0",
