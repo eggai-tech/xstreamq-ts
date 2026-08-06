@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "A cheap SQS on Redis with at-least-once delivery, retries, exponential backoff, and a dead-letter queue for projects that already run Redis.",
   "license": "MIT",
-  "author": "Rocky Jaiswal",
+  "author": "EggAI Technologies GmbH",
   "keywords": [
     "redis",
     "queue",
@@ -16,12 +16,12 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/rocky-jaiswal/xstreamq-ts.git"
+    "url": "git+https://github.com/eggai-tech/xstreamq-ts.git"
   },
   "bugs": {
-    "url": "https://github.com/rocky-jaiswal/xstreamq-ts/issues"
+    "url": "https://github.com/eggai-tech/xstreamq-ts/issues"
   },
-  "homepage": "https://github.com/rocky-jaiswal/xstreamq-ts",
+  "homepage": "https://github.com/eggai-tech/xstreamq-ts",
   "type": "module",
   "bin": {
     "xstreamq": "./dist/bin.js"
